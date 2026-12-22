@@ -108,7 +108,8 @@ def main() -> int:
                         set_sfx(not audio.sfx_enabled)
                         audio.play_sfx("menu_move")
                     elif menu_selected == MENU_VOLUME:
-                        audio.set_volume(audio.volume + 0.1 if audio.volume < 0.9 else 0.0)
+                        next_volume = audio.volume + 0.1
+                        audio.set_volume(0.0 if next_volume > 1.0 else next_volume)
                         audio.play_sfx("menu_move")
                     elif menu_selected == MENU_QUIT:
                         running = False
@@ -155,7 +156,7 @@ def main() -> int:
                     env.restart_level()
                     accumulator = 0.0
                     audio.play_sfx("menu_confirm")
-                elif key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
+                elif key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                     if env.state is GameState.COMPLETED:
                         env.advance_level()
                         accumulator = 0.0
