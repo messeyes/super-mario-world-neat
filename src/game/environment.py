@@ -149,18 +149,27 @@ class Environment:
     def set_player_form(self, form: str) -> None:
         self.player.set_form(form)
 
-    def collect_coin(self) -> None:
+    def add_effect(self, kind: str, x: float, y: float) -> None:
+        self.effects.append({"kind": kind, "x": x, "y": y, "age": 0.0})
+
+    def collect_coin(self, x: float | None = None, y: float | None = None) -> None:
         self.coins += 1
         self.score += COIN_SCORE
+        if x is not None and y is not None:
+            self.add_effect("sparkle", x, y)
         self.emit("coin")
 
-    def collect_powerup(self, kind: str) -> None:
+    def collect_powerup(
+        self, kind: str, x: float | None = None, y: float | None = None
+    ) -> None:
         if kind == "mushroom":
             if self.player.form == "small":
                 self.player.set_form("big")
         elif kind == "flower":
             self.player.set_form("fire")
         self.score += POWERUP_SCORE
+        if x is not None and y is not None:
+            self.add_effect("sparkle", x, y)
         self.emit("powerup")
 
     def add_popup(self, text: str, x: float, y: float) -> None:
@@ -249,7 +258,7 @@ class Environment:
         if hit.kind == "question_coin" and not hit.used:
             hit.used = True
             self.emit("bump")
-            self.collect_coin()
+            self.collect_coin(hit.x + hit.width / 2.0, hit.y)
             self.add_popup(f"+{COIN_SCORE}", hit.x + hit.width / 2.0, hit.y)
         elif hit.kind == "question_power" and not hit.used:
             hit.used = True
@@ -293,6 +302,7 @@ class Environment:
                 self.player.on_ground = False
                 self.score += ENEMY_SCORE
                 self.emit("stomp")
+                self.add_effect("poof", enemy.center_x, enemy.top + enemy.height / 2.0)
                 self.add_popup(f"+{ENEMY_SCORE}", enemy.center_x, enemy.top)
                 continue
             self.damage()
@@ -330,6 +340,7 @@ class Environment:
                 hit.alive = False
                 self.score += ENEMY_SCORE
                 self.emit("stomp")
+                self.add_effect("poof", hit.center_x, hit.top + hit.height / 2.0)
                 self.add_popup(f"+{ENEMY_SCORE}", hit.center_x, hit.top)
         self.projectiles = [shot for shot in self.projectiles if shot.alive]
 
@@ -339,12 +350,14 @@ class Environment:
         for coin in self.coins_collectible:
             if coin.alive and _overlaps_bounds(self.player, coin):
                 coin.alive = False
-                self.collect_coin()
+                self.collect_coin(coin.x + coin.width / 2.0, coin.y + coin.height / 2.0)
                 self.add_popup(f"+{COIN_SCORE}", coin.x, coin.y)
         for item in self.powerups:
             if item.alive and _overlaps_bounds(self.player, item):
                 item.alive = False
-                self.collect_powerup(item.kind)
+                self.collect_powerup(
+                    item.kind, item.x + item.width / 2.0, item.y + item.height / 2.0
+                )
                 self.add_popup(f"+{POWERUP_SCORE}", item.x, item.y)
 
     def _update_timers(self, dt: float) -> None:
@@ -358,6 +371,9 @@ class Environment:
         for popup in self.popups:
             popup["age"] += dt
         self.popups = [popup for popup in self.popups if popup["age"] < 0.9]
+        for effect in self.effects:
+            effect["age"] += dt
+        self.effects = [effect for effect in self.effects if effect["age"] < 0.5]
 
     def _solids(self) -> list:
         solids = [*self.level.platforms, *self.level.obstacles]
