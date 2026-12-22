@@ -22,7 +22,6 @@ def test_walker_patrols_and_reverses_at_obstacle():
     walker.x = obstacle.left - walker.width - 0.5
     walker.y = env.level.ground_top - walker.height
     walker.vx = 68.0
-    start_x = walker.x
     env.step(Action())
 
     assert walker.vx < 0.0

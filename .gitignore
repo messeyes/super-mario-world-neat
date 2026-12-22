@@ -4,3 +4,4 @@ __pycache__/
 .pytest_cache/
 .opencode/
 .DS_Store
+.ruff_cache/

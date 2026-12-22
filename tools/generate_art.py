@@ -475,7 +475,6 @@ def draw_coin(canvas: Canvas, ox: int, oy: int, frame: int) -> None:
     gold_hi = c("fff3a6")
     widths = [8, 6, 3, 6]
     width = widths[frame % 4]
-    x0 = (16 - width) // 2
     for row in range(10):
         if row in (0, 9):
             w = max(2, width - 2)
@@ -1012,7 +1011,8 @@ def make_sky(theme_name: str) -> Canvas:
         rng = random.Random(77)
         for _ in range(95):
             x, y = rng.randrange(480), rng.randrange(0, 180)
-            star = rng.choice((c("ffffff"), c("bfd4ff"), c("ffe9b0"), c("8ea9e8")))
+            # Unused draw, kept so the random sequence (and the committed art) stays the same.
+            rng.choice((c("ffffff"), c("bfd4ff"), c("ffe9b0"), c("8ea9e8")))
             sky.px(x, y, c("ffffff"))
             if rng.random() < 0.35:
                 sky.px(x - 1, y, c("bfd4ff"))
@@ -1057,7 +1057,6 @@ def make_sky(theme_name: str) -> Canvas:
 def make_clouds(theme_name: str) -> Canvas:
     theme = THEMES[theme_name]
     canvas = Canvas(480, 270)
-    rng = random.Random(123 if theme_name == "day" else 456 if theme_name == "sunset" else 789)
     clouds = [(35, 32, 1.0), (190, 58, 0.75), (322, 26, 1.1), (438, 74, 0.55), (128, 98, 0.5), (278, 90, 0.45)]
     for base_x, base_y, scale in clouds:
         width = int(34 * scale)

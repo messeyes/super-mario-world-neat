@@ -68,11 +68,12 @@ are complete:
 - [uv](https://docs.astral.sh/uv/) for the Python version, virtual environment, and
   locked dependencies
 - Pygame for rendering, input, and optional audio playback
-- Pytest for automated tests
+- Pytest for automated tests and Ruff for linting
+- Make as the entry point for every project command
 - Pure standard library asset generators (`zlib`, `struct`, `wave`, `math`)
 
-Python dependencies are intentionally minimal: only Pygame at runtime and Pytest
-for development (see `pyproject.toml`; exact versions are locked in `uv.lock`).
+Python dependencies are intentionally minimal: only Pygame at runtime, and Pytest and
+Ruff for development (see `pyproject.toml`; exact versions are locked in `uv.lock`).
 If Pygame's `mixer` module is unavailable (for example in some Python 3.14
 builds), `AudioManager` automatically falls back to `ffplay`/`paplay` when
 present on the system, and remains silent and safe when no audio backend is
@@ -83,7 +84,7 @@ available.
 [Install uv](https://docs.astral.sh/uv/getting-started/installation/), then:
 
 ```bash
-uv sync
+make install
 ```
 
 This creates `.venv/` with the pinned Python version (downloaded if missing) and
@@ -96,7 +97,7 @@ development tools) and commit both `pyproject.toml` and `uv.lock`.
 ## Running the Game
 
 ```bash
-uv run src/main.py
+make run
 ```
 
 The window opens at 960x540 (16:9). The simulation runs at a fixed timestep
@@ -259,7 +260,9 @@ super-mario-world-neat/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
 │   ├── generate_art.py        # Original pixel art generator
 │   └── generate_audio.py      # Original chiptune audio generator
+├── .github/workflows/ci.yml   # Runs `make check` on pull requests
 ├── .python-version            # Python version used by uv
+├── Makefile                   # Project commands (`make help`)
 ├── pyproject.toml             # Project metadata and dependencies
 ├── uv.lock                    # Exact dependency versions
 └── README.md
@@ -291,13 +294,31 @@ The simulation exposes a render-independent API intended for future agents:
 Not implemented yet: neural networks, genomes, populations, fitness
 evaluation, NEAT training, or emulator integration.
 
+## Project Commands
+
+Run `make help` to list everything. The `Makefile` wraps `uv run`, so the same
+commands work without Make (for example on Windows: `uv run src/main.py`).
+
+| Command | What it does |
+| --- | --- |
+| `make install` | Install the pinned Python and locked dependencies |
+| `make run` | Run the game |
+| `make lint` / `make fix` | Check with Ruff / apply its safe fixes |
+| `make test` | Run the tests (`make test ARGS="-k enemies"` for a subset) |
+| `make check` | Everything CI runs: locked install, lint, and tests |
+| `make assets` | Regenerate art and audio |
+| `make screenshots` | Regenerate `docs/screenshots/` |
+| `make clean` | Remove caches |
+
+GitHub Actions runs `make check` on every pull request with Python 3.10 and 3.13.
+
 ## Running Tests
 
 Tests use dummy SDL drivers where rendering is exercised and never open a game
 window or require an audio device:
 
 ```bash
-uv run pytest
+make test
 ```
 
 Coverage includes physics and collisions, player movement/forms/damage/lives,
@@ -310,9 +331,8 @@ and session restart behavior.
 Regenerate assets or screenshots when desired:
 
 ```bash
-uv run tools/generate_art.py
-uv run tools/generate_audio.py
-uv run tools/capture_screenshots.py
+make assets
+make screenshots
 ```
 
 ## Configuration

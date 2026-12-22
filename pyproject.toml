@@ -7,8 +7,19 @@ requires-python = ">=3.10"
 dependencies = ["pygame>=2.5"]
 
 [dependency-groups]
-dev = ["pytest>=8.0"]
+dev = [
+    "pytest>=8.0",
+    "ruff>=0.17.8",
+]
 
 [tool.uv]
 # The game runs from source (src/main.py), so only its dependencies are installed.
 package = false
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.lint.per-file-ignores]
+# Tests and tools set SDL variables or sys.path before importing the game.
+"tests/*" = ["E402"]
+"tools/*" = ["E402"]

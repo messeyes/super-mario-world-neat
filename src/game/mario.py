@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-
 PLAYER_FORM_SIZES: dict[str, tuple[int, int]] = {
     "small": (32, 40),
     "big": (32, 56),
