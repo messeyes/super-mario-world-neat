@@ -4,6 +4,7 @@ from enum import Enum
 
 from game.camera import Camera
 from game.config import GameConfig
+from game.enemy import Enemy, spawn_enemy, update_enemy
 from game.level import Level, load_campaign
 from game.mario import Player
 from game.physics import (
@@ -19,6 +20,15 @@ from game.physics import (
 COIN_SCORE = 100
 ENEMY_SCORE = 200
 POWERUP_SCORE = 500
+
+
+def _overlaps_bounds(a: object, b: object) -> bool:
+    return (
+        getattr(a, "left") < getattr(b, "right")
+        and getattr(a, "right") > getattr(b, "left")
+        and getattr(a, "top") < getattr(b, "bottom")
+        and getattr(a, "bottom") > getattr(b, "top")
+    )
 
 
 class GameState(Enum):
@@ -89,7 +99,10 @@ class Environment:
         self.camera.update(self.player.center_x)
 
     def _spawn_entities(self) -> None:
-        self.enemies = []
+        self.enemies = [
+            spawn_enemy(spawn, self.level.ground_top)
+            for spawn in self.level.enemy_spawns
+        ]
         self.coins_collectible = []
         self.powerups = []
         self.projectiles = []
@@ -184,11 +197,40 @@ class Environment:
         move_x(self.player, self._solids(), self.player.vx * dt)
         move_y(self.player, self._solids(), self.player.vy * dt)
 
+        self._update_enemies(dt)
+        self._handle_enemy_collisions()
         self._update_timers(dt)
         self._clamp_to_level()
         self._update_state()
         self.camera.update(self.player.center_x)
         return self.get_observation()
+
+    def _update_enemies(self, dt: float) -> None:
+        solids = self._solids()
+        for enemy in self.enemies:
+            update_enemy(enemy, solids, dt, self.config.physics)
+            if enemy.alive and enemy.y > self.level.death_y:
+                enemy.alive = False
+
+    def _handle_enemy_collisions(self) -> None:
+        if self.state is not GameState.PLAYING:
+            return
+        for enemy in self.enemies:
+            if not enemy.alive or enemy not in self.enemies:
+                continue
+            if not _overlaps_bounds(self.player, enemy):
+                continue
+            if self.player.vy > 0.0 and self.player.bottom - enemy.top <= 18.0:
+                enemy.alive = False
+                self.player.vy = -self.config.physics.jump_speed * 0.65
+                self.player.on_ground = False
+                self.score += ENEMY_SCORE
+                self.emit("stomp")
+                self.add_popup(f"+{ENEMY_SCORE}", enemy.center_x, enemy.top)
+                continue
+            self.damage()
+            if self.state is not GameState.PLAYING:
+                break
 
     def _update_timers(self, dt: float) -> None:
         self.player.invulnerable = max(0.0, self.player.invulnerable - dt)
@@ -214,6 +256,8 @@ class Environment:
                 self.player.vx = 0.0
 
     def _update_state(self) -> None:
+        if self.state is not GameState.PLAYING:
+            return
         if self.player.y > self.level.death_y:
             self._kill_player()
             return
