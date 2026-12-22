@@ -5,6 +5,7 @@ from enum import Enum
 from game.camera import Camera
 from game.config import GameConfig
 from game.enemy import Enemy, spawn_enemy, update_enemy
+from game.items import Coin, PowerUp, Projectile, update_projectile
 from game.level import Level, load_campaign
 from game.mario import Player
 from game.physics import (
@@ -103,8 +104,11 @@ class Environment:
             spawn_enemy(spawn, self.level.ground_top)
             for spawn in self.level.enemy_spawns
         ]
-        self.coins_collectible = []
-        self.powerups = []
+        self.coins_collectible = [Coin(x, y) for x, y in self.level.coin_spawns]
+        self.powerups = [
+            PowerUp(kind=str(spec["kind"]), x=float(spec["x"]), y=float(spec["y"]))
+            for spec in self.level.powerup_spawns
+        ]
         self.projectiles = []
         self.blocks = []
         self.effects = []
@@ -188,6 +192,7 @@ class Environment:
         if jump_pressed and jump(self.player, self.config.physics):
             self.emit("jump")
 
+        self._handle_attack(action)
         apply_horizontal_movement(self.player, action, dt, self.config.physics)
         if self.player.vx > 1.0:
             self.player.facing = 1
@@ -198,7 +203,9 @@ class Environment:
         move_y(self.player, self._solids(), self.player.vy * dt)
 
         self._update_enemies(dt)
+        self._update_projectiles(dt)
         self._handle_enemy_collisions()
+        self._handle_items()
         self._update_timers(dt)
         self._clamp_to_level()
         self._update_state()
@@ -232,9 +239,60 @@ class Environment:
             if self.state is not GameState.PLAYING:
                 break
 
+    def _handle_attack(self, action: Action) -> None:
+        if not action.fire or self.player.form != "fire" or self.player.attack_cooldown > 0.0:
+            return
+        active = [shot for shot in self.projectiles if shot.alive]
+        if len(active) >= self.config.rules.max_fireballs:
+            return
+        direction = self.player.facing
+        x = (
+            self.player.right
+            if direction > 0
+            else self.player.left - 12
+        )
+        self.projectiles.append(
+            Projectile(
+                x=x,
+                y=self.player.top + self.player.height * 0.4,
+                vx=direction * 380.0,
+                direction=direction,
+            )
+        )
+        self.player.attack_cooldown = self.config.rules.fireball_cooldown
+        self.emit("fireball")
+
+    def _update_projectiles(self, dt: float) -> None:
+        solids = self._solids()
+        for shot in self.projectiles:
+            hit = update_projectile(shot, solids, self.enemies, dt)
+            if isinstance(hit, Enemy):
+                hit.alive = False
+                self.score += ENEMY_SCORE
+                self.emit("stomp")
+                self.add_popup(f"+{ENEMY_SCORE}", hit.center_x, hit.top)
+        self.projectiles = [shot for shot in self.projectiles if shot.alive]
+
+    def _handle_items(self) -> None:
+        if self.state is not GameState.PLAYING:
+            return
+        for coin in self.coins_collectible:
+            if coin.alive and _overlaps_bounds(self.player, coin):
+                coin.alive = False
+                self.collect_coin()
+                self.add_popup(f"+{COIN_SCORE}", coin.x, coin.y)
+        for item in self.powerups:
+            if item.alive and _overlaps_bounds(self.player, item):
+                item.alive = False
+                self.collect_powerup(item.kind)
+                self.add_popup(f"+{POWERUP_SCORE}", item.x, item.y)
+
     def _update_timers(self, dt: float) -> None:
         self.player.invulnerable = max(0.0, self.player.invulnerable - dt)
         self.player.hurt_timer = max(0.0, self.player.hurt_timer - dt)
+        self.player.attack_cooldown = max(0.0, self.player.attack_cooldown - dt)
+        for item in self.powerups:
+            item.age += dt
         for popup in self.popups:
             popup["age"] += dt
         self.popups = [popup for popup in self.popups if popup["age"] < 0.9]
@@ -345,7 +403,11 @@ class Environment:
                 for enemy in self.enemies
                 if enemy.alive
             ],
-            "coins_collectible": [{"x": coin.x, "y": coin.y} for coin in self.coins_collectible],
+            "coins_collectible": [
+                {"x": coin.x, "y": coin.y}
+                for coin in self.coins_collectible
+                if coin.alive
+            ],
             "powerups": [
                 {"kind": item.kind, "x": item.x, "y": item.y}
                 for item in self.powerups
@@ -358,6 +420,7 @@ class Environment:
             "projectiles": [
                 {"x": shot.x, "y": shot.y, "vx": shot.vx, "vy": shot.vy}
                 for shot in self.projectiles
+                if shot.alive
             ],
             "game_completed": self.state is GameState.GAME_COMPLETE,
         }

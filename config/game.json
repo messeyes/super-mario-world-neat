@@ -27,7 +27,9 @@
     "starting_lives": 3,
     "invulnerability_time": 1.5,
     "death_delay": 1.2,
-    "completion_life_bonus": 100
+    "completion_life_bonus": 100,
+    "fireball_cooldown": 0.35,
+    "max_fireballs": 2
   },
   "audio": {
     "music_enabled": true,

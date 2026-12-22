@@ -43,6 +43,8 @@ class RulesConfig:
     invulnerability_time: float = 1.5
     death_delay: float = 1.2
     completion_life_bonus: int = 100
+    fireball_cooldown: float = 0.35
+    max_fireballs: int = 2
 
 
 @dataclass(frozen=True)

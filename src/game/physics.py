@@ -28,6 +28,7 @@ class Action:
     right: bool = False
     jump: bool = False
     run: bool = False
+    fire: bool = False
 
 
 def clamp(value: float, low: float, high: float) -> float:
