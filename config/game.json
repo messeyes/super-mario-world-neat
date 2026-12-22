@@ -1,0 +1,26 @@
+{
+  "window": {
+    "width": 960,
+    "height": 540,
+    "fps": 60,
+    "title": "Super Mario World NEAT"
+  },
+  "physics": {
+    "fixed_timestep": 0.016666666666666666,
+    "gravity": 1800.0,
+    "max_fall_speed": 900.0,
+    "walk_acceleration": 1600.0,
+    "walk_max_speed": 220.0,
+    "run_max_speed": 340.0,
+    "ground_deceleration": 2000.0,
+    "air_deceleration": 600.0,
+    "jump_speed": 720.0
+  },
+  "player": {
+    "width": 32,
+    "height": 40
+  },
+  "observation": {
+    "lookahead": 320.0
+  }
+}
