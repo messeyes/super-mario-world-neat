@@ -70,6 +70,7 @@ class Environment:
         self.projectiles: list = []
         self.blocks: list = []
         self.effects: list = []
+        self.time = 0.0
         self.reset()
 
     def reset(self) -> dict:
@@ -78,7 +79,14 @@ class Environment:
         self.coins = 0
         self.events = []
         self.popups = []
+        self.time = 0.0
         self._start_level(1, keep_form=False)
+        return self.get_observation()
+
+    def restart_level(self) -> dict:
+        if self.state is GameState.GAME_OVER:
+            return self.reset()
+        self._start_level(self.level_index, keep_form=True)
         return self.get_observation()
 
     def _start_level(self, index: int, keep_form: bool = False) -> None:
@@ -187,6 +195,7 @@ class Environment:
     def step(self, action: Action | None = None, dt: float | None = None) -> dict:
         action = action or Action()
         dt = self.config.physics.fixed_timestep if dt is None else dt
+        self.time += dt
 
         if self.state is not GameState.PLAYING:
             if self.state is GameState.DEAD:
