@@ -1,0 +1,14 @@
+[project]
+name = "super-mario-world-neat"
+version = "0.1.0"
+description = "Retro 2D platformer environment in Python, built as the foundation for a NEAT experiment"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = ["pygame>=2.5"]
+
+[dependency-groups]
+dev = ["pytest>=8.0"]
+
+[tool.uv]
+# The game runs from source (src/main.py), so only its dependencies are installed.
+package = false

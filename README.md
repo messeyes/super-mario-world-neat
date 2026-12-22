@@ -63,31 +63,40 @@ are complete:
 
 ## Technologies
 
-- Python 3.10+ (developed and tested with Python 3.14)
+- Python 3.10+ (`.python-version` pins 3.13, the newest version with prebuilt
+  Pygame wheels)
+- [uv](https://docs.astral.sh/uv/) for the Python version, virtual environment, and
+  locked dependencies
 - Pygame for rendering, input, and optional audio playback
 - Pytest for automated tests
 - Pure standard library asset generators (`zlib`, `struct`, `wave`, `math`)
 
-Python runtime dependencies are intentionally minimal: only Pygame and Pytest
-(see `requirements.txt`). If Pygame's `mixer` module is unavailable (for example
-in some Python 3.14 builds), `AudioManager` automatically falls back to
-`ffplay`/`paplay` when present on the system, and remains silent and safe when
-no audio backend is available.
+Python dependencies are intentionally minimal: only Pygame at runtime and Pytest
+for development (see `pyproject.toml`; exact versions are locked in `uv.lock`).
+If Pygame's `mixer` module is unavailable (for example in some Python 3.14
+builds), `AudioManager` automatically falls back to `ffplay`/`paplay` when
+present on the system, and remains silent and safe when no audio backend is
+available.
 
 ## Installation
 
+[Install uv](https://docs.astral.sh/uv/getting-started/installation/), then:
+
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
+uv sync
 ```
+
+This creates `.venv/` with the pinned Python version (downloaded if missing) and
+the exact versions from `uv.lock`. There is no environment to activate: `uv run`
+uses it automatically.
+
+To add a dependency, use `uv add <package>` (or `uv add --dev <package>` for
+development tools) and commit both `pyproject.toml` and `uv.lock`.
 
 ## Running the Game
 
-With the virtual environment activated:
-
 ```bash
-python src/main.py
+uv run src/main.py
 ```
 
 The window opens at 960x540 (16:9). The simulation runs at a fixed timestep
@@ -250,7 +259,9 @@ super-mario-world-neat/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
 │   ├── generate_art.py        # Original pixel art generator
 │   └── generate_audio.py      # Original chiptune audio generator
-├── requirements.txt
+├── .python-version            # Python version used by uv
+├── pyproject.toml             # Project metadata and dependencies
+├── uv.lock                    # Exact dependency versions
 └── README.md
 ```
 
@@ -286,13 +297,7 @@ Tests use dummy SDL drivers where rendering is exercised and never open a game
 window or require an audio device:
 
 ```bash
-pytest
-```
-
-Or using the virtual environment directly:
-
-```bash
-.venv/bin/python -m pytest
+uv run pytest
 ```
 
 Coverage includes physics and collisions, player movement/forms/damage/lives,
@@ -305,9 +310,9 @@ and session restart behavior.
 Regenerate assets or screenshots when desired:
 
 ```bash
-python tools/generate_art.py
-python tools/generate_audio.py
-python tools/capture_screenshots.py
+uv run tools/generate_art.py
+uv run tools/generate_audio.py
+uv run tools/capture_screenshots.py
 ```
 
 ## Configuration
