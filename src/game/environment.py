@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from enum import Enum
 
+from game.blocks import Block
 from game.camera import Camera
 from game.config import GameConfig
 from game.enemy import Enemy, spawn_enemy, update_enemy
@@ -21,6 +22,7 @@ from game.physics import (
 COIN_SCORE = 100
 ENEMY_SCORE = 200
 POWERUP_SCORE = 500
+BRICK_SCORE = 50
 
 
 def _overlaps_bounds(a: object, b: object) -> bool:
@@ -110,7 +112,14 @@ class Environment:
             for spec in self.level.powerup_spawns
         ]
         self.projectiles = []
-        self.blocks = []
+        self.blocks = [
+            Block(
+                kind=str(spec["kind"]),
+                x=float(spec["x"]),
+                y=float(spec["y"]),
+            )
+            for spec in self.level.block_specs
+        ]
         self.effects = []
 
     def advance_level(self) -> dict:
@@ -199,8 +208,11 @@ class Environment:
         elif self.player.vx < -1.0:
             self.player.facing = -1
         apply_gravity(self.player, dt, self.config.physics)
-        move_x(self.player, self._solids(), self.player.vx * dt)
-        move_y(self.player, self._solids(), self.player.vy * dt)
+        solids = self._solids()
+        move_x(self.player, solids, self.player.vx * dt)
+        dy = self.player.vy * dt
+        hits = move_y(self.player, solids, dy)
+        self._handle_block_hits(hits, moving_up=dy < 0.0)
 
         self._update_enemies(dt)
         self._update_projectiles(dt)
@@ -211,6 +223,45 @@ class Environment:
         self._update_state()
         self.camera.update(self.player.center_x)
         return self.get_observation()
+
+    def _handle_block_hits(self, hits: list, moving_up: bool) -> None:
+        if not moving_up or self.state is not GameState.PLAYING:
+            return
+        block_hits = [hit for hit in hits if isinstance(hit, Block)]
+        if not block_hits:
+            return
+        hit = min(
+            block_hits,
+            key=lambda block: abs(
+                block.x + block.width / 2.0 - self.player.center_x
+            ),
+        )
+        hit.bump_timer = 0.22
+        if hit.kind == "question_coin" and not hit.used:
+            hit.used = True
+            self.emit("bump")
+            self.collect_coin()
+            self.add_popup(f"+{COIN_SCORE}", hit.x + hit.width / 2.0, hit.y)
+        elif hit.kind == "question_power" and not hit.used:
+            hit.used = True
+            kind = "mushroom" if self.player.form == "small" else "flower"
+            self.powerups.append(
+                PowerUp(
+                    kind=kind,
+                    x=hit.x + (hit.width - 24) / 2.0,
+                    y=hit.y - 24.0,
+                )
+            )
+            self.emit("bump")
+        elif hit.kind == "brick":
+            if self.player.form != "small":
+                hit.broken = True
+                hit.used = True
+                self.score += BRICK_SCORE
+                self.emit("break")
+                self.add_popup(f"+{BRICK_SCORE}", hit.x + hit.width / 2.0, hit.y)
+            else:
+                self.emit("bump")
 
     def _update_enemies(self, dt: float) -> None:
         solids = self._solids()
@@ -291,6 +342,8 @@ class Environment:
         self.player.invulnerable = max(0.0, self.player.invulnerable - dt)
         self.player.hurt_timer = max(0.0, self.player.hurt_timer - dt)
         self.player.attack_cooldown = max(0.0, self.player.attack_cooldown - dt)
+        for block in self.blocks:
+            block.bump_timer = max(0.0, block.bump_timer - dt)
         for item in self.powerups:
             item.age += dt
         for popup in self.popups:
@@ -299,7 +352,7 @@ class Environment:
 
     def _solids(self) -> list:
         solids = [*self.level.platforms, *self.level.obstacles]
-        solids.extend(block for block in self.blocks if not getattr(block, "used", False))
+        solids.extend(block for block in self.blocks if not block.broken)
         return solids
 
     def _clamp_to_level(self) -> None:
@@ -414,7 +467,13 @@ class Environment:
                 if item.alive
             ],
             "blocks": [
-                {"kind": block.kind, "x": block.x, "y": block.y, "used": block.used}
+                {
+                    "kind": block.kind,
+                    "x": block.x,
+                    "y": block.y,
+                    "used": block.used,
+                    "broken": block.broken,
+                }
                 for block in self.blocks
             ],
             "projectiles": [
