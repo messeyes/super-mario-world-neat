@@ -56,3 +56,53 @@ def test_audio_assets_cover_music_and_required_events():
 
     for relative in (*MUSIC_FILES.values(), *SFX_FILES.values()):
         assert (ASSETS_AUDIO / relative).is_file()
+
+
+def test_audio_manager_uses_cli_backend_when_pygame_mixer_is_missing(monkeypatch):
+    from audio import audio_manager as module
+
+    spawned = []
+
+    class FakeProcess:
+        def __init__(self, cmd):
+            self.cmd = cmd
+            self.running = True
+
+        def poll(self):
+            return None if self.running else 0
+
+        def terminate(self):
+            self.running = False
+
+        def wait(self, timeout=None):
+            return 0
+
+        def kill(self):
+            self.running = False
+
+    def fake_popen(cmd, **kwargs):
+        proc = FakeProcess(cmd)
+        spawned.append((cmd, kwargs))
+        return proc
+
+    manager = module.AudioManager(AudioConfig(volume=0.5), auto_init=False)
+    monkeypatch.setattr(manager, "_init_pygame_backend", lambda: False)
+    monkeypatch.setattr(
+        module.shutil,
+        "which",
+        lambda tool: f"/usr/bin/{tool}" if tool in {"paplay", "ffplay"} else None,
+    )
+    monkeypatch.setattr(module.subprocess, "Popen", fake_popen)
+
+    assert manager.init() is True
+    assert manager.backend == "cli"
+    assert manager.available is True
+    assert manager.play_music("sunset") is True
+    assert spawned[-1][0][0] == "/usr/bin/ffplay"
+    assert manager.play_sfx("coin") is True
+    assert spawned[-1][0][0] == "/usr/bin/paplay"
+    assert manager.stop_music() is True
+    assert manager.play_music("day") is True
+    manager.set_volume(0.25)
+    assert len(spawned) >= 4
+    manager.shutdown()
