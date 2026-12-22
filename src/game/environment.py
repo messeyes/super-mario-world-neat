@@ -4,7 +4,7 @@ from enum import Enum
 
 from game.camera import Camera
 from game.config import GameConfig
-from game.level import Level, create_default_level
+from game.level import Level, load_campaign
 from game.mario import Player
 from game.physics import (
     Action,
@@ -16,62 +16,191 @@ from game.physics import (
     move_y,
 )
 
+COIN_SCORE = 100
+ENEMY_SCORE = 200
+POWERUP_SCORE = 500
+
 
 class GameState(Enum):
     PLAYING = "playing"
     DEAD = "dead"
     COMPLETED = "completed"
+    GAME_OVER = "game_over"
+    GAME_COMPLETE = "game_complete"
 
 
 class Environment:
     def __init__(self, config: GameConfig | None = None, level: Level | None = None):
         self.config = config or GameConfig()
-        self.level = level or create_default_level()
+        self._custom_level = level is not None
+        self.levels = [level] if level is not None else load_campaign()
         self.player = Player(
-            x=self.level.spawn_x,
+            x=self.levels[0].spawn_x,
             y=0.0,
             width=self.config.player.width,
             height=self.config.player.height,
         )
+        self.level_index = 1
+        self.level = self.levels[0]
         self.camera = Camera(self.config.window.width, self.level.width)
         self.state = GameState.PLAYING
+        self.lives = self.config.rules.starting_lives
+        self.score = 0
+        self.coins = 0
+        self.events: list[str] = []
+        self.popups: list[dict] = []
         self._jump_held = False
+        self._death_timer = 0.0
+        self.enemies: list = []
+        self.coins_collectible: list = []
+        self.powerups: list = []
+        self.projectiles: list = []
+        self.blocks: list = []
+        self.effects: list = []
         self.reset()
 
     def reset(self) -> dict:
+        self.lives = self.config.rules.starting_lives
+        self.score = 0
+        self.coins = 0
+        self.events = []
+        self.popups = []
+        self._start_level(1, keep_form=False)
+        return self.get_observation()
+
+    def _start_level(self, index: int, keep_form: bool = False) -> None:
+        index = max(1, min(index, len(self.levels)))
+        form = self.player.form if keep_form else "small"
+        self.level_index = index
+        self.level = self.levels[index - 1]
+        self.camera = Camera(self.config.window.width, self.level.width)
         self.player.reset(
             x=self.level.spawn_x,
-            y=self.level.ground_top - self.player.height,
+            y=self.level.ground_top - self.config.player.height,
         )
+        if form != "small":
+            self.player.set_form(form)
+            self.player.y = self.level.ground_top - self.player.height
         self.player.on_ground = True
         self.state = GameState.PLAYING
         self._jump_held = False
-        self.camera.reset()
+        self._death_timer = 0.0
+        self._spawn_entities()
         self.camera.update(self.player.center_x)
+
+    def _spawn_entities(self) -> None:
+        self.enemies = []
+        self.coins_collectible = []
+        self.powerups = []
+        self.projectiles = []
+        self.blocks = []
+        self.effects = []
+
+    def advance_level(self) -> dict:
+        if self.state is not GameState.COMPLETED:
+            return self.get_observation()
+        if self._custom_level or self.level_index >= len(self.levels):
+            return self.get_observation()
+        self._start_level(self.level_index + 1, keep_form=True)
         return self.get_observation()
+
+    def emit(self, event: str) -> None:
+        self.events.append(event)
+
+    def drain_events(self) -> list[str]:
+        events = self.events
+        self.events = []
+        return events
+
+    def set_player_form(self, form: str) -> None:
+        self.player.set_form(form)
+
+    def collect_coin(self) -> None:
+        self.coins += 1
+        self.score += COIN_SCORE
+        self.emit("coin")
+
+    def collect_powerup(self, kind: str) -> None:
+        if kind == "mushroom":
+            if self.player.form == "small":
+                self.player.set_form("big")
+        elif kind == "flower":
+            self.player.set_form("fire")
+        self.score += POWERUP_SCORE
+        self.emit("powerup")
+
+    def add_popup(self, text: str, x: float, y: float) -> None:
+        self.popups.append({"text": text, "x": x, "y": y, "age": 0.0})
+
+    def damage(self) -> bool:
+        if self.state is not GameState.PLAYING or self.player.invulnerable > 0.0:
+            return False
+        if self.player.form in ("big", "fire"):
+            self.player.set_form("small")
+            self.player.invulnerable = self.config.rules.invulnerability_time
+            self.player.hurt_timer = 0.35
+            self.emit("hurt")
+            return True
+        self._kill_player()
+        return True
+
+    def _kill_player(self) -> None:
+        self.player.alive = False
+        self.lives = max(0, self.lives - 1)
+        self._death_timer = 0.0
+        self.emit("death")
+        if self.lives <= 0:
+            self.state = GameState.GAME_OVER
+        else:
+            self.state = GameState.DEAD
+
+    def _respawn(self) -> None:
+        self._start_level(self.level_index, keep_form=False)
+        self.player.invulnerable = self.config.rules.invulnerability_time
 
     def step(self, action: Action | None = None, dt: float | None = None) -> dict:
         action = action or Action()
         dt = self.config.physics.fixed_timestep if dt is None else dt
 
         if self.state is not GameState.PLAYING:
+            if self.state is GameState.DEAD:
+                self._death_timer += dt
+                if self._death_timer >= self.config.rules.death_delay:
+                    self._respawn()
             self._jump_held = action.jump
             return self.get_observation()
 
         jump_pressed = action.jump and not self._jump_held
         self._jump_held = action.jump
-        if jump_pressed:
-            jump(self.player, self.config.physics)
+        if jump_pressed and jump(self.player, self.config.physics):
+            self.emit("jump")
 
         apply_horizontal_movement(self.player, action, dt, self.config.physics)
+        if self.player.vx > 1.0:
+            self.player.facing = 1
+        elif self.player.vx < -1.0:
+            self.player.facing = -1
         apply_gravity(self.player, dt, self.config.physics)
-        move_x(self.player, self.level.solids, self.player.vx * dt)
-        move_y(self.player, self.level.solids, self.player.vy * dt)
+        move_x(self.player, self._solids(), self.player.vx * dt)
+        move_y(self.player, self._solids(), self.player.vy * dt)
 
+        self._update_timers(dt)
         self._clamp_to_level()
         self._update_state()
         self.camera.update(self.player.center_x)
         return self.get_observation()
+
+    def _update_timers(self, dt: float) -> None:
+        self.player.invulnerable = max(0.0, self.player.invulnerable - dt)
+        self.player.hurt_timer = max(0.0, self.player.hurt_timer - dt)
+        for popup in self.popups:
+            popup["age"] += dt
+        self.popups = [popup for popup in self.popups if popup["age"] < 0.9]
+
+    def _solids(self) -> list:
+        solids = [*self.level.platforms, *self.level.obstacles]
+        solids.extend(block for block in self.blocks if not getattr(block, "used", False))
+        return solids
 
     def _clamp_to_level(self) -> None:
         if self.player.x < 0.0:
@@ -86,14 +215,28 @@ class Environment:
 
     def _update_state(self) -> None:
         if self.player.y > self.level.death_y:
-            self.player.alive = False
-            self.state = GameState.DEAD
-        elif self.player.right >= self.level.finish_x:
+            self._kill_player()
+            return
+        if self.player.right < self.level.finish_x:
+            return
+
+        bonus = self.level.completion_bonus + self.lives * self.config.rules.completion_life_bonus
+        self.score += bonus
+        self.add_popup(f"+{bonus}", self.level.finish_x, self.level.ground_top - 160.0)
+        if not self._custom_level and self.level_index >= len(self.levels):
+            self.state = GameState.GAME_COMPLETE
+            self.emit("game_complete")
+        else:
             self.state = GameState.COMPLETED
+            self.emit("level_complete")
+
+    @property
+    def total_levels(self) -> int:
+        return len(self.levels)
 
     @property
     def progress(self) -> float:
-        if self.state is GameState.COMPLETED:
+        if self.state in (GameState.COMPLETED, GameState.GAME_COMPLETE):
             return 1.0
         start_x = self.level.spawn_x
         finish_player_x = self.level.finish_x - self.player.width
@@ -104,13 +247,13 @@ class Environment:
 
     @property
     def completed(self) -> bool:
-        return self.state is GameState.COMPLETED
+        return self.state in (GameState.COMPLETED, GameState.GAME_COMPLETE)
 
     def get_observation(self) -> dict:
         player = self.player
         lookahead = self.config.observation.lookahead
         nearby = []
-        for solid in self.level.solids:
+        for solid in self._solids():
             if solid.right > player.left and solid.left < player.right + lookahead:
                 nearby.append(
                     {
@@ -131,9 +274,46 @@ class Environment:
             "vy": player.vy,
             "on_ground": player.on_ground,
             "alive": player.alive,
+            "facing": player.facing,
+            "form": player.form,
+            "invulnerable": player.invulnerable > 0.0,
             "progress": self.progress,
             "state": self.state.value,
-            "completed": self.state is GameState.COMPLETED,
+            "completed": self.completed,
             "distance_to_finish": self.level.finish_x - player.right,
             "nearby_obstacles": nearby,
+            "score": self.score,
+            "coins": self.coins,
+            "lives": self.lives,
+            "level": self.level_index,
+            "level_name": self.level.name,
+            "level_theme": self.level.theme,
+            "total_levels": len(self.levels),
+            "enemies": [
+                {
+                    "kind": enemy.kind,
+                    "x": enemy.x,
+                    "y": enemy.y,
+                    "vx": enemy.vx,
+                    "vy": enemy.vy,
+                    "alive": enemy.alive,
+                }
+                for enemy in self.enemies
+                if enemy.alive
+            ],
+            "coins_collectible": [{"x": coin.x, "y": coin.y} for coin in self.coins_collectible],
+            "powerups": [
+                {"kind": item.kind, "x": item.x, "y": item.y}
+                for item in self.powerups
+                if item.alive
+            ],
+            "blocks": [
+                {"kind": block.kind, "x": block.x, "y": block.y, "used": block.used}
+                for block in self.blocks
+            ],
+            "projectiles": [
+                {"x": shot.x, "y": shot.y, "vx": shot.vx, "vy": shot.vy}
+                for shot in self.projectiles
+            ],
+            "game_completed": self.state is GameState.GAME_COMPLETE,
         }

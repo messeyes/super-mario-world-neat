@@ -22,5 +22,16 @@
   },
   "observation": {
     "lookahead": 320.0
+  },
+  "rules": {
+    "starting_lives": 3,
+    "invulnerability_time": 1.5,
+    "death_delay": 1.2,
+    "completion_life_bonus": 100
+  },
+  "audio": {
+    "music_enabled": true,
+    "sfx_enabled": true,
+    "volume": 0.6
   }
 }
