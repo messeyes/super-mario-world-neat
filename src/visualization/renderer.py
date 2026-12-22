@@ -253,10 +253,7 @@ class Renderer:
         pose = player_pose(player, env.time, env.state.value)
         frame = animation_frame(pose, env.time)
         sheet = PLAYER_SHEETS.get(player.form, "player_small")
-        frame_height = 16 if player.form == "small" else 24
-        sprite = self.sprites.scaled_frame(
-            sheet, frame * 12, 0, 12, frame_height, 2
-        )
+        sprite = self.sprites.player_frame(sheet, frame, 2)
         if player.facing < 0:
             sprite = pygame.transform.flip(sprite, True, False)
         if (
@@ -461,7 +458,7 @@ class Renderer:
             scale=2,
             center=True,
         )
-        victory = self.sprites.scaled_frame("player_big", 15 * 12, 0, 12, 24, 4)
+        victory = self.sprites.player_frame("player_big", 15, 4)
         self.screen.blit(
             victory,
             (self.width // 2 - victory.get_width() // 2, 190),

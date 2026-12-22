@@ -52,3 +52,8 @@ def test_sprite_bank_loads_original_sheets_and_scales_frames():
 
     goal = bank.scaled_frame("goal", 0, 0, 32, 112, 2)
     assert goal.get_size() == (64, 224)
+
+    victory = bank.player_frame("player_big", 15, 2)
+    assert victory.get_size() == (24, 48)
+    small_victory = bank.player_frame("player_small", 15, 2)
+    assert small_victory.get_size() == (24, 32)

@@ -112,6 +112,13 @@ class SpriteBank:
             self._scaled[key] = pygame.transform.scale(surface, size)
         return self._scaled[key]
 
+    def player_frame(self, name: str, index: int, scale: int | float) -> pygame.Surface:
+        frame_height = 16 if name == "player_small" else 24
+        col, row = index % 4, index // 4
+        return self.scaled_frame(
+            name, col * 12, row * frame_height, 12, frame_height, scale
+        )
+
     def tile(self, index: int, size: int) -> pygame.Surface:
         key = ("tile", index, size)
         if key not in self._scaled:
