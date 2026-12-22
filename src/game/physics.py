@@ -28,6 +28,7 @@ class Action:
     right: bool = False
     jump: bool = False
     run: bool = False
+    fire: bool = False
 
 
 def clamp(value: float, low: float, high: float) -> float:
@@ -95,17 +96,21 @@ def move_x(player: Player, solids: Sequence[_Bounds], dx: float) -> None:
             player.vx = 0.0
 
 
-def move_y(player: Player, solids: Sequence[_Bounds], dy: float) -> None:
+def move_y(player: Player, solids: Sequence[_Bounds], dy: float) -> list[_Bounds]:
     player.on_ground = False
     if dy == 0:
-        return
+        return []
     player.y += dy
-    for solid in solids:
-        if overlaps(player, solid):
-            if dy > 0:
-                player.y = solid.top - player.height
-                player.vy = 0.0
-                player.on_ground = True
-            else:
-                player.y = solid.bottom
-                player.vy = 0.0
+    hits = [solid for solid in solids if overlaps(player, solid)]
+    if not hits:
+        return hits
+    if dy > 0:
+        landing_top = min(solid.top for solid in hits)
+        player.y = landing_top - player.height
+        player.vy = 0.0
+        player.on_ground = True
+    else:
+        ceiling_bottom = max(solid.bottom for solid in hits)
+        player.y = ceiling_bottom
+        player.vy = 0.0
+    return hits

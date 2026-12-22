@@ -1,94 +1,80 @@
 # Super Mario World NEAT
 
-A simplified 2D platformer environment inspired by Super Mario World, written
-in Python with Pygame and designed as the foundation for a future
-neuroevolution experiment using the NEAT algorithm.
+A small retro 16-bit style 2D platformer environment written in Python with
+Pygame, inspired by classic Super Mario World games and built as the foundation
+for a future NEAT (NeuroEvolution of Augmenting Topologies) experiment.
 
-The project does **not** implement NEAT yet. This repository currently contains
-Stage 1: a playable, testable simulation environment with physics, collisions,
-a level, game states, and an observation interface ready for future agent
-training.
+**NEAT is not implemented in this repository yet.** There are no genomes,
+populations, neural networks, fitness functions, or training loops. This stage
+is focused on delivering a polished, testable, deterministic game environment
+with a clean interface for future agents.
 
-## Project Goal
+## Screenshots
 
-The long-term goal is to train an artificial intelligence with NEAT
-(NeuroEvolution of Augmenting Topologies) to complete levels autonomously and
-eventually interact with the original game through SNES emulator memory
-reading.
+All visuals and audio are original assets generated procedurally by scripts in
+`tools/` — no copyrighted sprites, music, or textures are used.
 
-The development roadmap is divided into five stages:
+### Main menu and instructions
 
-1. Build a custom Python environment that simulates Super Mario World.
-2. Integrate NEAT and train the AI.
-3. Evolve mechanics and level complexity.
-4. Move the environment closer to the original game.
-5. Integrate with a SNES emulator, including memory reading and control.
+![Main menu](docs/screenshots/menu.png)
 
-## Current Status
+![Instructions](docs/screenshots/instructions.png)
 
-Stage 1 is complete:
+### Three stages with distinct themes
 
-- Manual playable 2D environment with geometric placeholder visuals.
-- Horizontal level with ground, two holes, elevated platforms, obstacles, and a
-  finish line.
-- Physics with gravity, acceleration, deceleration, maximum speeds, jumping,
-  and platform collisions.
-- Horizontal camera that follows the player within the level limits.
-- Game states: `PLAYING`, `DEAD`, and `COMPLETED`.
-- Restart with `R`, including after death or level completion.
-- Headless game logic independent of Pygame and the renderer.
-- Observation interface exposing player state, progress, and nearby obstacles.
-- Automated tests with Pytest.
+![Stage 1 - Sunny Meadows](docs/screenshots/stage1.png)
 
-NEAT, neural networks, populations, genomes, and fitness evaluation are not
-implemented in this stage.
+![Stage 2 - Sunset Ridge](docs/screenshots/stage2.png)
+
+![Stage 3 - Moonlit Citadel](docs/screenshots/stage3.png)
+
+### Pause, Game Over and Game Complete
+
+![Pause screen](docs/screenshots/pause.png)
+
+![Game Over screen](docs/screenshots/game_over.png)
+
+![Game Complete screen](docs/screenshots/game_complete.png)
+
+## Current Status — Stage 1.5
+
+Stage 1 (core simulation) and Stage 1.5 (retro polish and gameplay expansion)
+are complete:
+
+- Original pixel art player sprites with idle, walk, run, jump, fall, hurt,
+  death, and victory animations; small, big, and fire forms.
+- Original 16-bit style tileset, parallax backgrounds, themed stages, coins,
+  power-ups, blocks, goal flag, enemies, sparkle/poof effects, and score
+  popups.
+- Custom pixel bitmap font and a retro HUD with score, coins, lives, active
+  form, stage name, and a flag progress ribbon.
+- Main menu, instructions screen, pause overlay, stage clear overlay, Game Over
+  screen, and Game Complete screen.
+- Two enemy types (ground walker and flying patrol), two functional power-ups
+  (mushroom and fire flower), fireball projectiles, coins, score, lives,
+  temporary invulnerability, respawn, and Game Over.
+- Solid, question, used, and breakable brick blocks.
+- Three tile-map-based stages with increasing difficulty and campaign
+  progression.
+- Original chiptune background music per theme and original sound effects.
+- Headless simulation with fixed timestep, independent observation API, and
+  optional rendering.
+- 74 automated tests that run without opening a window or audio device.
 
 ## Technologies
 
-- Python 3
-- Pygame for rendering and the interactive game loop
+- Python 3.10+ (developed and tested with Python 3.14)
+- Pygame for rendering, input, and optional audio playback
 - Pytest for automated tests
+- Pure standard library asset generators (`zlib`, `struct`, `wave`, `math`)
 
-No other runtime dependencies are required. NumPy is not used in Stage 1.
-
-## Architecture
-
-```text
-super-mario-world-neat/
-├── src/
-│   ├── game/
-│   │   ├── __init__.py
-│   │   ├── camera.py         # Horizontal camera and viewport clamping
-│   │   ├── config.py         # Configuration loading and defaults
-│   │   ├── environment.py    # Game loop state, actions, and observations
-│   │   ├── level.py          # Level layout and world limits
-│   │   ├── mario.py          # Player entity and its state
-│   │   ├── physics.py        # Physics and collision resolution
-│   │   └── platform.py       # Solid platforms and obstacles
-│   ├── visualization/
-│   │   ├── __init__.py
-│   │   └── renderer.py       # Pygame rendering and HUD
-│   └── main.py               # Application entry point and fixed timestep loop
-├── tests/
-│   ├── conftest.py
-│   ├── test_collisions.py
-│   ├── test_level.py
-│   ├── test_physics.py
-│   └── test_player.py
-├── config/
-│   └── game.json             # Window, physics, player, and observation settings
-├── requirements.txt
-├── README.md
-└── .gitignore
-```
-
-The game logic in `src/game/` has no Pygame dependency. The renderer and window
-are only used by `src/visualization/renderer.py` and `src/main.py`, which keeps
-the simulation usable for headless execution and future parallel training.
+Python runtime dependencies are intentionally minimal: only Pygame and Pytest
+(see `requirements.txt`). If Pygame's `mixer` module is unavailable (for example
+in some Python 3.14 builds), `AudioManager` automatically falls back to
+`ffplay`/`paplay` when present on the system, and remains silent and safe when
+no audio backend is available.
 
 ## Installation
-
-Python 3.10 or newer is recommended.
 
 ```bash
 python3 -m venv .venv
@@ -104,91 +90,251 @@ With the virtual environment activated:
 python src/main.py
 ```
 
-The window opens at 960x540 with a 16:9 aspect ratio. The physics simulation
-uses a fixed timestep independent of rendering performance.
+The window opens at 960x540 (16:9). The simulation runs at a fixed timestep
+independent of rendering speed.
 
 ## Controls
 
+### Gameplay
+
 | Key | Action |
 | --- | --- |
-| Right arrow | Move right |
-| Left arrow | Move left |
-| Space | Jump |
+| Left / Right or A / D | Move |
+| Space, Up, or W | Jump |
 | Shift | Run |
-| R | Restart level |
-| Esc | Quit |
+| F or X | Fireball (fire form only) |
+| R | Restart current stage |
+| Esc or P | Pause |
+| Enter | Next stage after clear; retry after Game Over |
 
-Holding Space does not trigger repeated jumps. After landing, release and press
-Space again to jump.
+Holding jump does not trigger repeated jumps. Release and press again after
+landing. Stomping an enemy requires falling on it from above.
 
-## Level and Game Rules
+### Menus and overlays
 
-The level is a horizontal course with a starting ground platform, two holes,
-elevated platforms, solid obstacles, and a checkered finish line. Falling into
-a hole or below the level causes death. Touching the finish line completes the
-level. The camera follows the player horizontally and never leaves the level
-boundaries.
+| Screen | Controls |
+| --- | --- |
+| Main menu | Up/Down or W/S select; Enter/Space confirm; Left/Right adjust toggles and volume; Esc quit |
+| Instructions | Enter, Esc, or Backspace returns to menu |
+| Pause | Enter/Esc/P resume; R restart stage; M toggle music; S toggle SFX; Left/Right volume; Q return to menu |
+| Stage Clear | Enter advances to the next stage |
+| Game Over | Enter starts a new adventure; Esc returns to menu |
+| Game Complete | Enter plays again from Stage 1; Esc returns to menu |
+
+The main menu includes Start Adventure, Instructions, Music toggle, SFX toggle,
+Volume adjustment, and Quit.
+
+## Game Mechanics
+
+### Player and lives
+
+- The player starts with 3 lives (`rules.starting_lives`).
+- Small form dies in one hit; big and fire forms shrink to small form and
+  receive temporary invulnerability instead of dying.
+- After taking damage the player blinks for 1.5 seconds and cannot be hurt
+  repeatedly by the same or overlapping contacts.
+- Dying reduces lives by one. If lives remain, the player respawns at the
+  current stage spawn point after a short delay as small form with temporary
+  invulnerability. At zero lives the game enters `GAME_OVER`.
+
+### Power-ups
+
+- **Mushroom**: turns small player into big form, allowing one damage hit.
+  Walking into a mushroom marker or hitting a power block while small spawns
+  one.
+- **Fire Flower**: grants fire form. Press F/X to shoot a bouncing fireball
+  (up to two active projectiles, with a short cooldown). Fireballs defeat
+  walkers and flyers.
+- Hitting a power block while already big/fire releases a Fire Flower.
+- Collecting a power-up awards 500 points.
+
+### Enemies
+
+- **Walker**: patrols horizontally on the ground, is affected by gravity, turns
+  around at solid obstacles and ledges, can be stomped from above, and hurts
+  the player on side contact.
+- **Flyer**: patrols horizontally around its spawn area with a vertical sine
+  wave, can be stomped or hit by a fireball, and hurts the player on contact.
+- Stomping an enemy bounces the player upward. Defeating an enemy awards 200
+  points.
+
+### Coins, blocks and scoring
+
+| Event | Points |
+| --- | ---: |
+| Collect coin | 100 |
+| Collect power-up | 500 |
+| Defeat enemy (stomp or fireball) | 200 |
+| Break brick as big/fire | 50 |
+| Complete stage | Stage bonus (1000 / 2000 / 3000) + 100 per remaining life |
+
+Coins are collectible ground/pickup markers and can also be released from
+question blocks. Collecting a coin increments the coin counter.
+
+Interactive blocks:
+
+- Solid ground, dirt, stone obstacles, platforms, and pipes.
+- Metal/stone blocks stop movement.
+- `B` bricks are solid; big or fire form breaks them on a head bump for 50
+  points, small form only bumps them.
+- `?` question blocks release a coin on head bump, become used blocks, and
+  award coin score.
+- `!` power blocks release a mushroom when small or a fire flower when big/fire.
+
+### Stages and progression
+
+Stages are defined entirely by JSON tile maps in `config/levels/` and loaded by
+`src/game/level.py`. Mechanics and `Environment` do not hard-code stage layouts,
+so new stages can be added by creating another `levelN.json` file.
+
+1. **Stage 1 — Sunny Meadows** (`day`): introductory stage with 2 holes,
+   platforms, 4 enemies, 5 interactive blocks, 14 coins, and 2 power-ups
+   (mushroom and flower).
+2. **Stage 2 — Sunset Ridge** (`sunset`): wider stage with 4 holes, 18
+   platforms, 6 obstacles, 11 blocks, 10 enemies, 20 coins, and 3 power-ups.
+3. **Stage 3 — Moonlit Citadel** (`night_moon`): precision-focused finale with
+   6 holes, 29 platforms, 15 obstacles, 12 blocks, 14 enemies, 21 coins, and 4
+   power-ups.
+
+Finishing a stage sets `COMPLETED` and awards the completion bonus. Pressing
+Enter advances to the next stage while preserving score, coins, lives, and
+current form. Clearing the final stage enters `GAME_COMPLETE`.
+
+## Audio
+
+Original chiptune WAV assets were generated by `tools/generate_audio.py` and
+live in `assets/audio/`:
+
+- Three looping background music themes: day, sunset, and night moon.
+- Sound effects: jump, coin, powerup, hurt, stomp, death, level complete, game
+  complete, break, fireball, block bump, and menu move/confirm/back.
+
+`src/audio/audio_manager.py` is independent of game logic and supports music
+and SFX toggles plus volume control. Game events feed sound effects through
+`env.drain_events()`.
+
+## Project Structure
+
+```text
+super-mario-world-neat/
+├── assets/
+│   ├── audio/                 # Original music and SFX WAV files
+│   ├── backgrounds/           # Sky + parallax layers for each theme
+│   ├── sprites/               # Player, enemy, item, and goal sheets
+│   └── tiles/                 # Reusable 16-tile tileset
+├── config/
+│   ├── game.json              # Window, physics, rules, player, audio settings
+│   └── levels/                # level1.json / level2.json / level3.json tile maps
+├── docs/screenshots/          # Real captures rendered by the game
+├── src/
+│   ├── audio/
+│   │   └── audio_manager.py   # Music/SFX playback, toggles, volume, fallback
+│   ├── game/                  # Pygame-independent simulation
+│   │   ├── blocks.py          # Question, used, and breakable brick blocks
+│   │   ├── camera.py          # Horizontal camera with viewport clamping
+│   │   ├── config.py          # Configuration dataclasses and loaders
+│   │   ├── enemy.py           # Walker/flyer update and spawning
+│   │   ├── environment.py     # State machine, rules, observations, events
+│   │   ├── items.py           # Coins, power-ups, projectiles
+│   │   ├── level.py           # Tile-map loader and collision geometry
+│   │   ├── mario.py           # Player entity and forms
+│   │   ├── physics.py         # Fixed-timestep physics and AABB resolution
+│   │   └── platform.py        # Solid platforms and obstacles
+│   ├── visualization/
+│   │   ├── pixel_font.py      # Original 5x7 bitmap font
+│   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
+│   │   └── sprites.py         # Sprite sheet loading and animation helpers
+│   └── main.py                # Menu/session flow and fixed-timestep loop
+├── tests/                     # 74 headless automated tests
+├── tools/
+│   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
+│   ├── generate_art.py        # Original pixel art generator
+│   └── generate_audio.py      # Original chiptune audio generator
+├── requirements.txt
+└── README.md
+```
+
+Game logic in `src/game/` does not import Pygame. Rendering and audio are
+separate layers, so the environment can run without a window, display, or audio
+device for fast simulation and future training.
+
+## Environment Interface (NEAT-ready)
+
+The simulation exposes a render-independent API intended for future agents:
+
+- `env.reset()` resets the campaign and returns an observation.
+- `env.step(action)` advances one fixed timestep with `Action(left, right,
+  jump, run, fire)`.
+- `env.restart_level()` restarts the current stage safely.
+- `env.advance_level()` moves from a completed stage to the next stage.
+- `env.drain_events()` returns gameplay events for audio/UI feedback.
+- `env.get_observation()` provides player position, horizontal/vertical
+  velocity, facing, ground contact, form, invulnerability, life state,
+  camera, level progress, stage index/name/theme, total stages, score, coins,
+  lives, nearby obstacles/enemies/coins/power-ups/blocks/projectiles, and
+  completion flags.
+- States: `PLAYING`, `DEAD`, `COMPLETED`, `GAME_OVER`, `GAME_COMPLETE`.
+- `env.time` tracks deterministic simulation time.
+- `Renderer` is optional; the environment logic works entirely headless.
+
+Not implemented yet: neural networks, genomes, populations, fitness
+evaluation, NEAT training, or emulator integration.
 
 ## Running Tests
 
-The tests do not open a game window:
+Tests use dummy SDL drivers where rendering is exercised and never open a game
+window or require an audio device:
 
 ```bash
 pytest
 ```
 
-Alternatively, using the virtual environment directly:
+Or using the virtual environment directly:
 
 ```bash
 .venv/bin/python -m pytest
 ```
 
-The suite covers gravity, acceleration, deceleration, speed limits, jumping,
-prevention of double jumps, landing, platform collisions, lateral collisions,
-hole death, level initialization, restart, finish-line completion, camera
-limits, and observations.
+Coverage includes physics and collisions, player movement/forms/damage/lives,
+invulnerability and respawn, tile map loading, campaign progression, enemy
+patrols/stomp/damage, coins and scoring, power-ups, projectiles, interactive
+blocks, effects, asset dimensions/audio validity, audio manager configuration
+and fallback, pixel font, sprite animation helpers, renderer headless smoke,
+and session restart behavior.
+
+Regenerate assets or screenshots when desired:
+
+```bash
+python tools/generate_art.py
+python tools/generate_audio.py
+python tools/capture_screenshots.py
+```
 
 ## Configuration
 
-Game settings live in `config/game.json`:
+`config/game.json` contains:
 
-- `window`: resolution, FPS, and title.
-- `physics`: fixed timestep, gravity, maximum fall speed, acceleration,
-  deceleration, walk/run speeds, and jump velocity.
+- `window`: resolution, FPS, title.
+- `physics`: fixed timestep, gravity, fall speed, acceleration/deceleration,
+  walk/run speed, jump velocity.
 - `player`: player dimensions.
-- `observation`: lookahead distance used for nearby obstacle information.
-
-## Environment Interface
-
-`Environment` is prepared for future NEAT integration without depending on
-rendering:
-
-- `env.reset()` restarts the level and returns an observation.
-- `env.step(action)` advances the physics simulation using an `Action`
-  (`left`, `right`, `jump`, `run`).
-- `env.get_observation()` returns player position, velocities, ground contact,
-  life state, level progress, completion flag, distance to the finish, and
-  nearby solid objects with distances and dimensions.
-- `env.state` exposes `PLAYING`, `DEAD`, or `COMPLETED`.
-- `env.completed` and `env.progress` expose level completion and progress.
-
-## Known Limitations
-
-- Visuals are simple colored geometric shapes; no copyrighted sprites or
-  assets are used.
-- Only one manually defined level is available.
-- There are no enemies, power-ups, coins, scoring, audio, or menus.
-- The NEAT algorithm and training loop are not implemented yet.
-- No SNES emulator integration or original game memory reading exists yet.
-- Keyboard input is the only interactive control method.
+- `rules`: starting lives, invulnerability time, death/respawn delay,
+  completion life bonus, fireball cooldown and max fireballs.
+- `audio`: music/SFX enabled defaults and volume.
+- `observation`: lookahead settings.
 
 ## Roadmap
 
-1. **Stage 1 (current):** custom Python simulation environment, physics,
-   collisions, manual controls, camera, game states, and tests.
-2. **Stage 2:** integrate NEAT-Python, define observations/actions for agents,
-   and add a training loop with fitness evaluation.
-3. **Stage 3:** expand mechanics and level variety.
-4. **Stage 4:** bring the environment closer to the original game.
-5. **Stage 5:** integrate a SNES emulator for memory reading and control of the
-   original game.
+1. **Stage 1 (complete):** core Python platformer simulation, physics,
+   collisions, camera, game states, observation API, and tests.
+2. **Stage 1.5 (complete):** original retro pixel art/audio, tileset and
+   parallax rendering, HUD/menus, enemies, power-ups, blocks, scoring, lives,
+   three stages, and campaign progression.
+3. **Stage 2 (next):** integrate NEAT-Python, define agent observation/action
+   mapping and fitness, and build a training loop.
+4. **Stage 3:** evolve additional mechanics and level complexity for training.
+5. **Stage 4:** move the environment closer to the original game.
+6. **Stage 5:** integrate a SNES emulator for memory reading and control.
+
+NEAT and all training-related components remain intentionally out of scope for
+the current stage.

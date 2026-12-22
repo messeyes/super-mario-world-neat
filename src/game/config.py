@@ -38,11 +38,30 @@ class ObservationConfig:
 
 
 @dataclass(frozen=True)
+class RulesConfig:
+    starting_lives: int = 3
+    invulnerability_time: float = 1.5
+    death_delay: float = 1.2
+    completion_life_bonus: int = 100
+    fireball_cooldown: float = 0.35
+    max_fireballs: int = 2
+
+
+@dataclass(frozen=True)
+class AudioConfig:
+    music_enabled: bool = True
+    sfx_enabled: bool = True
+    volume: float = 0.6
+
+
+@dataclass(frozen=True)
 class GameConfig:
     window: WindowConfig = field(default_factory=WindowConfig)
     physics: PhysicsConfig = field(default_factory=PhysicsConfig)
     player: PlayerConfig = field(default_factory=PlayerConfig)
     observation: ObservationConfig = field(default_factory=ObservationConfig)
+    rules: RulesConfig = field(default_factory=RulesConfig)
+    audio: AudioConfig = field(default_factory=AudioConfig)
 
 
 def load_config(path: str | Path | None = None) -> GameConfig:
@@ -54,4 +73,6 @@ def load_config(path: str | Path | None = None) -> GameConfig:
         physics=PhysicsConfig(**data.get("physics", {})),
         player=PlayerConfig(**data.get("player", {})),
         observation=ObservationConfig(**data.get("observation", {})),
+        rules=RulesConfig(**data.get("rules", {})),
+        audio=AudioConfig(**data.get("audio", {})),
     )
