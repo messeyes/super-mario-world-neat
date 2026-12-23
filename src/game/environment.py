@@ -9,6 +9,7 @@ from game.enemy import Enemy, spawn_enemy, update_enemy
 from game.items import Coin, PowerUp, Projectile, update_projectile
 from game.level import Level, load_campaign
 from game.mario import Player
+from game.observation import observe
 from game.physics import (
     Action,
     apply_gravity,
@@ -43,8 +44,14 @@ class GameState(Enum):
 
 
 class Environment:
-    def __init__(self, config: GameConfig | None = None, level: Level | None = None):
+    def __init__(
+        self,
+        config: GameConfig | None = None,
+        level: Level | None = None,
+        seed: int | None = None,
+    ):
         self.config = config or GameConfig()
+        self.seed = self._validate_seed(seed)
         self._custom_level = level is not None
         self.levels = [level] if level is not None else load_campaign()
         self.player = Player(
@@ -73,7 +80,17 @@ class Environment:
         self.time = 0.0
         self.reset()
 
-    def reset(self) -> dict:
+    @staticmethod
+    def _validate_seed(seed: int | None) -> int | None:
+        if seed is not None and (
+            isinstance(seed, bool) or not isinstance(seed, int)
+        ):
+            raise TypeError("seed must be an int or None")
+        return seed
+
+    def reset(self, seed: int | None = None) -> dict:
+        if seed is not None:
+            self.seed = self._validate_seed(seed)
         self.lives = self.config.rules.starting_lives
         self.score = 0
         self.coins = 0
@@ -428,6 +445,79 @@ class Environment:
     @property
     def completed(self) -> bool:
         return self.state in (GameState.COMPLETED, GameState.GAME_COMPLETE)
+
+    @property
+    def is_dead(self) -> bool:
+        return self.state in (GameState.DEAD, GameState.GAME_OVER)
+
+    @property
+    def is_completed(self) -> bool:
+        return self.completed
+
+    @property
+    def done(self) -> bool:
+        return self.state in (
+            GameState.COMPLETED,
+            GameState.GAME_OVER,
+            GameState.GAME_COMPLETE,
+        )
+
+    def get_progress(self) -> float:
+        return self.progress
+
+    def get_status(self) -> dict:
+        return {
+            "state": self.state.value,
+            "progress": self.progress,
+            "dead": self.is_dead,
+            "game_over": self.state is GameState.GAME_OVER,
+            "completed": self.is_completed,
+            "game_completed": self.state is GameState.GAME_COMPLETE,
+            "done": self.done,
+            "time": self.time,
+            "score": self.score,
+            "coins": self.coins,
+            "lives": self.lives,
+            "level": self.level_index,
+            "total_levels": self.total_levels,
+        }
+
+    def get_player_state(self) -> dict:
+        player = self.player
+        return {
+            "x": player.x,
+            "y": player.y,
+            "width": player.width,
+            "height": player.height,
+            "vx": player.vx,
+            "vy": player.vy,
+            "on_ground": player.on_ground,
+            "alive": player.alive,
+            "facing": player.facing,
+            "form": player.form,
+            "invulnerable": player.invulnerable > 0.0,
+            "attack_cooldown": player.attack_cooldown,
+        }
+
+    def get_enemy_states(self) -> list[dict]:
+        return [
+            {
+                "kind": enemy.kind,
+                "x": enemy.x,
+                "y": enemy.y,
+                "width": enemy.width,
+                "height": enemy.height,
+                "vx": enemy.vx,
+                "vy": enemy.vy,
+                "alive": enemy.alive,
+                "facing": enemy.facing,
+                "on_ground": enemy.on_ground,
+            }
+            for enemy in self.enemies
+        ]
+
+    def get_observation_vector(self) -> tuple[float, ...]:
+        return observe(self)
 
     def get_observation(self) -> dict:
         player = self.player
