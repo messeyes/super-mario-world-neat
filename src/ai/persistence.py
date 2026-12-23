@@ -664,9 +664,7 @@ class AtomicCheckpointer(neat.Checkpointer):
 
     def save_checkpoint(self, config, population, species_set, generation):
         filename = Path(f"{self.filename_prefix}{generation}")
-        print(f"Saving checkpoint to {filename}", flush=True)
         if self.preserve_existing and filename.exists():
-            print(f"Keeping existing checkpoint {filename}", flush=True)
             if self.on_checkpoint is not None:
                 self.on_checkpoint(filename, generation)
             return

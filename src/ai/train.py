@@ -1,13 +1,25 @@
 from __future__ import annotations
 
 import argparse
+from pathlib import Path
 from typing import Sequence
 
 from ai.config_loader import (
     DEFAULT_NEAT_CONFIG,
     NeatConfigurationError,
+    load_neat_config,
 )
 from ai.evolution import EvolutionTrainer, TrainingResult
+from ai.persistence import (
+    METADATA_FILENAME,
+    ConfigurationMismatchError,
+    PersistenceError,
+    load_best_genome,
+    load_metadata,
+    neat_config_fingerprint,
+)
+
+DEFAULT_CHECKPOINT_DIR = "checkpoints"
 
 
 def _positive_int(value: str) -> int:
@@ -26,14 +38,20 @@ def build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--config",
-        default=str(DEFAULT_NEAT_CONFIG),
-        help="Path to the NEAT configuration file.",
+        default=None,
+        help=(
+            "Path to the NEAT configuration file (defaults to config/neat.ini, "
+            "or the saved checkpoint configuration when resuming)."
+        ),
     )
     parser.add_argument(
         "--generations",
         type=_positive_int,
         default=10,
-        help="Maximum number of generations to evaluate.",
+        help=(
+            "Number of generations to evaluate. With --resume, this is the "
+            "number of additional generations after the restored generation."
+        ),
     )
     parser.add_argument(
         "--seed",
@@ -44,14 +62,51 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--env-seed",
         type=int,
-        default=0,
-        help="Fixed environment seed used for every genome evaluation.",
+        default=None,
+        help=(
+            "Fixed environment seed used for every genome evaluation "
+            "(defaults to 0, or the saved checkpoint value on resume)."
+        ),
     )
     parser.add_argument(
         "--max-steps",
         type=_positive_int,
-        default=1000,
-        help="Maximum environment steps per episode.",
+        default=None,
+        help=(
+            "Maximum environment steps per episode "
+            "(defaults to 1000, or the saved checkpoint value on resume)."
+        ),
+    )
+    parser.add_argument(
+        "--checkpoint-dir",
+        default=None,
+        help=(
+            "Directory for checkpoint, metadata, and best-genome files "
+            "(defaults to checkpoints, or the resumed checkpoint's directory)."
+        ),
+    )
+    parser.add_argument(
+        "--checkpoint-every",
+        type=_positive_int,
+        default=None,
+        help=(
+            "Save a population checkpoint every N completed generations "
+            "(defaults to 1, or the saved checkpoint interval on resume)."
+        ),
+    )
+    parser.add_argument(
+        "--resume",
+        default=None,
+        help="Path to a saved neat-checkpoint-N file to resume training from.",
+    )
+    parser.add_argument(
+        "--play-best",
+        default=None,
+        metavar="DIRECTORY",
+        help=(
+            "Load the saved best genome from a checkpoint directory and play "
+            "it visually without running training."
+        ),
     )
     parser.add_argument(
         "--visual",
@@ -148,14 +203,76 @@ def _play_best_genome(
         viewer.close()
 
 
+def _metadata_directory(path: Path) -> Path:
+    if path.is_dir():
+        return path
+    if path.name == METADATA_FILENAME:
+        return path.parent
+    if path.exists():
+        return path.parent
+    return path
+
+
+def _play_saved_best(args, game_config) -> int:
+    directory = _metadata_directory(Path(args.play_best))
+    metadata = load_metadata(directory)
+    config = load_neat_config(args.config)
+    if neat_config_fingerprint(config) != metadata["neat_config_fingerprint"]:
+        raise ConfigurationMismatchError(
+            "NEAT configuration differs from saved training metadata "
+            f"in {directory}"
+        )
+    genome = load_best_genome(directory)
+    if genome is None:
+        print("No saved best genome available for playback.", flush=True)
+        return 0
+    seed = (
+        args.best_seed
+        if args.best_seed is not None
+        else args.env_seed
+        if args.env_seed is not None
+        else metadata["env_seed"]
+    )
+    max_steps = (
+        args.max_steps
+        if args.max_steps is not None
+        else metadata["max_steps"]
+    )
+    try:
+        playback = _play_best_genome(
+            config,
+            game_config,
+            genome,
+            seed=seed,
+            max_steps=max_steps,
+            fps=args.fps,
+        )
+    except KeyboardInterrupt:
+        print("Playback interrupted by user.", flush=True)
+        return 130
+    print(format_playback(playback), flush=True)
+    return 0
+
+
+def _print_checkpoint_location(result: TrainingResult) -> None:
+    if result.checkpoint_dir:
+        print(f"Checkpoint directory: {result.checkpoint_dir}", flush=True)
+    if result.latest_checkpoint:
+        print(f"Latest checkpoint: {result.latest_checkpoint}", flush=True)
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
     viewer = None
     game_config = None
+    trainer = None
     try:
         try:
+            if args.play_best is not None:
+                game_config = _load_game_config()
+                return _play_saved_best(args, game_config)
             if args.visual or args.show_best:
                 game_config = _load_game_config()
             if args.visual:
@@ -164,19 +281,37 @@ def main(argv: Sequence[str] | None = None) -> int:
                     fps=args.fps,
                     render_every=args.render_every,
                 )
-            trainer = EvolutionTrainer(
-                args.config,
-                generations=args.generations,
-                neat_seed=args.seed,
-                env_seed=args.env_seed,
-                max_steps=args.max_steps,
-                observer=viewer if args.visual else None,
-            )
+            trainer_kwargs = {
+                "generations": args.generations,
+                "neat_seed": args.seed,
+                "observer": viewer if args.visual else None,
+            }
+            if args.env_seed is not None:
+                trainer_kwargs["env_seed"] = args.env_seed
+            if args.max_steps is not None:
+                trainer_kwargs["max_steps"] = args.max_steps
+            if args.checkpoint_every is not None:
+                trainer_kwargs["checkpoint_every"] = args.checkpoint_every
+            if args.resume is not None:
+                trainer_kwargs["resume"] = args.resume
+            checkpoint_dir = args.checkpoint_dir
+            if args.resume is None and checkpoint_dir is None:
+                checkpoint_dir = DEFAULT_CHECKPOINT_DIR
+            if checkpoint_dir is not None:
+                trainer_kwargs["checkpoint_dir"] = checkpoint_dir
+            trainer = EvolutionTrainer(args.config, **trainer_kwargs)
             result = trainer.run()
         except FileNotFoundError:
-            parser.error(f"NEAT config file not found: {args.config}")
+            config_label = (
+                args.config
+                if args.config is not None
+                else DEFAULT_NEAT_CONFIG
+            )
+            parser.error(f"NEAT config file not found: {config_label}")
         except NeatConfigurationError as exc:
             parser.error(f"invalid NEAT configuration: {exc}")
+        except PersistenceError as exc:
+            parser.error(f"checkpoint error: {exc}")
         except (TypeError, ValueError) as exc:
             parser.error(f"invalid training configuration: {exc}")
         except KeyboardInterrupt:
@@ -188,13 +323,18 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if result.interrupted:
         print("Training interrupted by user.", flush=True)
+        _print_checkpoint_location(result)
     print(format_best(result), flush=True)
     if args.show_best and not result.interrupted:
         if result.best_genome is None:
             print("No best genome available for playback.", flush=True)
         else:
             best_seed = (
-                args.best_seed if args.best_seed is not None else args.env_seed
+                args.best_seed
+                if args.best_seed is not None
+                else args.env_seed
+                if args.env_seed is not None
+                else trainer.evaluator.env_seed
             )
             try:
                 playback = _play_best_genome(
@@ -202,7 +342,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                     game_config,
                     result.best_genome,
                     seed=best_seed,
-                    max_steps=args.max_steps,
+                    max_steps=trainer.evaluator.max_steps,
                     fps=args.fps,
                 )
             except KeyboardInterrupt:
