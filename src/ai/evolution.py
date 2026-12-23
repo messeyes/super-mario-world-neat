@@ -35,8 +35,9 @@ class TrainingResult:
 
 
 class TrainingReporter(neat.reporting.BaseReporter):
-    def __init__(self, evaluator: Evaluator):
+    def __init__(self, evaluator: Evaluator, observer=None):
         self.evaluator = evaluator
+        self.observer = observer
         self.history: list[GenerationStats] = []
         self.generation: int | None = None
         self.best_genome: neat.DefaultGenome | None = None
@@ -47,6 +48,11 @@ class TrainingReporter(neat.reporting.BaseReporter):
 
     def start_generation(self, generation: int) -> None:
         self.generation = generation
+        if self.observer is not None:
+            self.observer.generation_started(
+                generation,
+                total_genomes=self.evaluator.config.pop_size,
+            )
 
     def post_evaluate(
         self,
@@ -94,6 +100,8 @@ class TrainingReporter(neat.reporting.BaseReporter):
             self.best_genome_key = best_genome.key
             self.best_generation = int(self.generation)
             self.best_episode = results[best_genome.key].episode
+        if self.observer is not None:
+            self.observer.generation_finished(stats)
 
 
 class EvolutionTrainer:
@@ -105,6 +113,7 @@ class EvolutionTrainer:
         neat_seed: int | None = None,
         env_seed: int = 0,
         max_steps: int = 1000,
+        observer=None,
     ):
         if config is None or isinstance(config, (str, Path)):
             config = load_neat_config(config)
@@ -130,8 +139,9 @@ class EvolutionTrainer:
             self.config,
             env_seed=env_seed,
             max_steps=max_steps,
+            observer=observer,
         )
-        self.reporter = TrainingReporter(self.evaluator)
+        self.reporter = TrainingReporter(self.evaluator, observer=observer)
         self.manager.population.add_reporter(self.reporter)
 
     def _evaluate_genomes(self, genomes, config) -> None:

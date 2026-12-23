@@ -53,6 +53,7 @@ class AgentRunner:
         genome: neat.DefaultGenome,
         *,
         seed: int | None = None,
+        step_callback=None,
     ) -> EpisodeResult:
         network = self.network_factory.create_network(genome)
         agent = NeatAgent(network)
@@ -60,6 +61,14 @@ class AgentRunner:
         start_x = self.env.player.x
         max_progress = min(1.0, max(0.0, self.env.get_progress()))
         timesteps = 0
+
+        if step_callback is not None:
+            step_callback(
+                self.env,
+                timesteps,
+                max_progress,
+                float(self.env.player.x - start_x),
+            )
 
         while (
             timesteps < self.max_steps
@@ -73,6 +82,13 @@ class AgentRunner:
                 max_progress,
                 min(1.0, max(0.0, self.env.get_progress())),
             )
+            if step_callback is not None:
+                step_callback(
+                    self.env,
+                    timesteps,
+                    max_progress,
+                    float(self.env.player.x - start_x),
+                )
 
         return EpisodeResult(
             timesteps=timesteps,
