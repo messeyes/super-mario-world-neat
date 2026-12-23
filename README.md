@@ -4,10 +4,10 @@ A small retro 16-bit style 2D platformer environment written in Python with
 Pygame, inspired by classic Super Mario World games and built as the foundation
 for a future NEAT (NeuroEvolution of Augmenting Topologies) experiment.
 
-**NEAT is not implemented in this repository yet.** There are no genomes,
-populations, neural networks, fitness functions, or training loops. This stage
-is focused on delivering a polished, testable, deterministic game environment
-with a clean interface for future agents.
+**NEAT is partially integrated.** Milestone 2.2 provides NEAT-Python
+configuration, genome networks, initial population management, and a headless
+agent runner. Full evolutionary training, fitness evaluation, selection, and
+checkpoints are not implemented yet.
 
 ## Screenshots
 
@@ -36,10 +36,11 @@ All visuals and audio are original assets generated procedurally by scripts in
 
 ![Game Complete screen](docs/screenshots/game_complete.png)
 
-## Current Status — Milestone 2.1
+## Current Status — Milestone 2.2
 
 Stage 1 (core simulation), Stage 1.5 (retro polish and gameplay expansion),
-and Milestone 2.1 (observation and action interfaces) are complete:
+Milestone 2.1 (observation and action interfaces), and Milestone 2.2
+(NEAT-Python integration) are complete:
 
 - Original pixel art player sprites with idle, walk, run, jump, fall, hurt,
   death, and victory animations; small, big, and fire forms.
@@ -61,18 +62,21 @@ and Milestone 2.1 (observation and action interfaces) are complete:
   optional rendering.
 - Normalized 14-entry observation vector and a four-action threshold
   controller with jump press/hold/release handling.
-- 104 automated tests that run without opening a window or audio device.
+- NEAT-Python 2.0.0 configuration, feed-forward network factory, initial
+  population manager, NEAT agent, and headless single-genome runner.
+- 145 automated tests that run without opening a window or audio device.
 
 ## Technologies
 
 - Python 3.10+ (developed and tested with Python 3.14)
+- NEAT-Python 2.0.0 for neuroevolution genomes, populations, and networks
 - Pygame for rendering, input, and optional audio playback
 - Pytest for automated tests
 - Pure standard library asset generators (`zlib`, `struct`, `wave`, `math`)
 
-Python runtime dependencies are intentionally minimal: only Pygame and Pytest
-(see `requirements.txt`). If Pygame's `mixer` module is unavailable (for example
-in some Python 3.14 builds), `AudioManager` automatically falls back to
+Python runtime dependencies are minimal: `neat-python==2.0.0`, Pygame, and
+Pytest (see `requirements.txt`). If Pygame's `mixer` module is unavailable (for
+example in some Python 3.14 builds), `AudioManager` automatically falls back to
 `ffplay`/`paplay` when present on the system, and remains silent and safe when
 no audio backend is available.
 
@@ -82,6 +86,13 @@ no audio backend is available.
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
+```
+
+Verify the pinned NEAT-Python installation:
+
+```bash
+python -c "import neat; print(neat.__version__)"
+# 2.0.0
 ```
 
 ## Running the Game
@@ -226,9 +237,17 @@ super-mario-world-neat/
 │   └── tiles/                 # Reusable 16-tile tileset
 ├── config/
 │   ├── game.json              # Window, physics, rules, player, audio settings
+│   ├── neat.ini               # NEAT-Python genome, population, and evolution settings
 │   └── levels/                # level1.json / level2.json / level3.json tile maps
 ├── docs/screenshots/          # Real captures rendered by the game
 ├── src/
+│   ├── ai/                    # NEAT-Python integration (Milestone 2.2)
+│   │   ├── __init__.py
+│   │   ├── agent_runner.py    # Headless single-genome episode runner
+│   │   ├── config_loader.py   # NEAT config loading and schema validation
+│   │   ├── neat_agent.py      # Observations -> network -> ActionController -> Action
+│   │   ├── network_factory.py # Official FeedForwardNetwork construction
+│   │   └── population_manager.py # Initial population, genomes, and networks
 │   ├── audio/
 │   │   └── audio_manager.py   # Music/SFX playback, toggles, volume, fallback
 │   ├── game/                  # Pygame-independent simulation
@@ -249,7 +268,7 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 104 headless automated tests
+├── tests/                     # 145 headless automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
 │   ├── generate_art.py        # Original pixel art generator
@@ -371,6 +390,174 @@ The controller is independent of Pygame and can drive the same `Environment`
 used by the manual keyboard loop in `src/main.py`; manual input and agent
 input are not mixed inside the controller.
 
+## NEAT Integration
+
+[NEAT-Python](https://neat-python.readthedocs.io/en/latest/) (NeuroEvolution of
+Augmenting Topologies) is used because it provides genome representation,
+speciation, population initialization, and network construction directly, while
+the game keeps its own deterministic observation and action interfaces. NEAT is
+a good fit for this platformer experiment: it can start with small networks and
+gradually grow topology, and population diversity is maintained through
+speciation. This milestone integrates NEAT-Python 2.0.0 only up to population
+initialization and running one genome; it does **not** evolve or train agents.
+
+### Installing and verifying NEAT-Python
+
+The dependency is pinned in `requirements.txt` as `neat-python==2.0.0`.
+Install all dependencies and verify the imported version as shown in
+[Installation](#installation). `neat.Config` is used to read `config/neat.ini`;
+network creation uses the official
+`neat.nn.FeedForwardNetwork.create(genome, config)` API rather than manual
+neural-network math.
+
+### Configuration (`config/neat.ini`)
+
+The INI file contains `[NEAT]`, `[DefaultGenome]`, `[DefaultSpeciesSet]`,
+`[DefaultStagnation]`, and `[DefaultReproduction]` sections required by
+NEAT-Python 2.0.0. Initial values:
+
+| Setting | Initial value |
+| --- | --- |
+| `pop_size` | `100` |
+| `num_inputs` / `num_outputs` / `num_hidden` | `14` / `4` / `0` |
+| `feed_forward` | `True` |
+| `initial_connection` | `full_direct` |
+| `activation_default` / `activation_options` | `sigmoid` / `sigmoid` |
+| `aggregation_default` / `aggregation_options` | `sum` / `sum` |
+| `fitness_criterion` | `max` |
+| `seed` | `0` |
+
+These are starting points, not permanent constants; edit `config/neat.ini` to
+tune population, genome, and seed values. The 14-input/4-output contract is
+intentionally tied to `OBSERVATION_SIZE` and `ACTION_COUNT` from the game
+package, so the observation and action contracts have a single source of truth.
+`config_loader.py` validates file existence, parses the NEAT configuration,
+checks input/output counts, population size, hidden-node count, and
+feed-forward compatibility, and raises `FileNotFoundError` or
+`NeatConfigurationError` (a `ValueError`) with a clear message on invalid
+configuration.
+
+### Neural network factory
+
+`NetworkFactory(config)` validates the configuration and exposes
+`num_inputs`/`num_outputs`. `create_network(genome)` calls
+`neat.nn.FeedForwardNetwork.create` and verifies the resulting network has
+exactly 14 inputs and 4 outputs. Invalid dimensions raise `ValueError`; calling
+`network.activate(...)` with the wrong input count is also rejected by
+NEAT-Python.
+
+### Population manager
+
+`PopulationManager` loads or accepts a NEAT configuration, initializes an
+initial population with `neat.Population`, exposes the genomes/individuals, and
+creates networks through the factory:
+
+```python
+from ai.config_loader import load_neat_config
+from ai.network_factory import NetworkFactory
+from ai.population_manager import PopulationManager
+
+config = load_neat_config()  # config/neat.ini by default
+manager = PopulationManager(config, seed=42)
+print(manager.info())
+genome = manager.get_genome(manager.genome_ids[0])
+network = manager.create_network(genome)
+```
+
+`manager.genomes` maps genome IDs to `neat.DefaultGenome` objects,
+`genome_ids` lists them, and `create_networks()` builds one network per genome.
+Fitness is left unset (`genome.fitness is None`). The manager does **not** call
+`Population.run()`, perform selection, mutate, or evaluate any artificial
+fitness.
+
+### Observation inputs and action outputs
+
+The NEAT agent reuses the existing 14-entry observation vector in its fixed
+order, without defining a second observation system:
+
+| Input | Observation |
+| ---: | --- |
+| 1 | `player_x` |
+| 2 | `player_y` |
+| 3 | `velocity_x` |
+| 4 | `velocity_y` |
+| 5 | `grounded` |
+| 6 | `running` |
+| 7 | `next_gap_distance` |
+| 8 | `next_gap_width` |
+| 9 | `next_enemy_distance` |
+| 10 | `enemy_vertical_difference` |
+| 11 | `next_obstacle_distance` |
+| 12 | `next_platform_distance` |
+| 13 | `goal_distance` |
+| 14 | `player_state` |
+
+Network outputs use the existing four-action contract through
+`ActionController`: index 1 `right`, index 2 `left`, index 3 `jump`, index 4
+`run`. `NeatAgent.activate(observations)` returns the network's four finite
+outputs; `choose_action(observations)` passes those outputs through
+`ActionController.to_action`, preserving threshold activation, right/left
+cancellation, and jump press/hold/release behavior; `act(env)` obtains the
+environment observation vector and performs both steps. `agent.reset()` clears
+controller jump state between episodes.
+
+```python
+from ai.neat_agent import NeatAgent
+from game.environment import Environment
+
+env = Environment(seed=7)
+agent = NeatAgent(network)
+while not env.done and not env.is_dead:
+    env.step(agent.act(env))
+```
+
+### Running an individual genome
+
+`AgentRunner` runs one genome for a headless episode: it creates a network,
+resets a fresh environment, repeatedly collects observations, activates the
+network, converts outputs through `ActionController`, and steps the environment
+until stage completion, death, or the configurable `max_steps` limit:
+
+```python
+from ai.agent_runner import AgentRunner
+
+runner = AgentRunner(config, max_steps=500, seed=7)
+result = runner.run_genome(genome)
+print(result.timesteps, result.distance_traveled, result.final_state)
+print(result.stage, result.died, result.completed)
+```
+
+`EpisodeResult` reports `timesteps`, `distance_traveled` (horizontal
+displacement from episode start), `final_state`, `stage` (current level index),
+`died` (`DEAD` or `GAME_OVER`), and `completed` (`COMPLETED` or
+`GAME_COMPLETE`). `AgentRunner` also accepts an existing `Environment` for
+custom levels/tests, calls `env.reset()` for every genome, and never imports
+Pygame. No fitness value is computed or assigned.
+
+### Reproducibility and limitations
+
+- **Environment seed:** pass `seed=` to `Environment` or `AgentRunner`; it is
+  validated as an integer (or `None`), retained across `reset()`, and
+  overridable with `reset(seed=...)`. The current simulation is deterministic
+  and does not use random numbers, so the seed is part of the reproducible
+  interface rather than driving random events.
+- **NEAT seed:** NEAT-Python's `Population` seeds Python's process-wide
+  `random` module from its `seed` argument, falling back to `config.seed` from
+  `config/neat.ini`. The environment seed is separate and does **not** control
+  NEAT initialization. Use the same pinned version, configuration file, and
+  NEAT seed to reproduce initial genomes/networks; `PopulationManager(config,
+  seed=...)` overrides the config seed.
+- Verified behavior: identical NEAT config/seed produces identical initial
+  genome weights/biases in tests; different NEAT seeds produce different
+  populations. NEAT uses process-global randomness, so the same seed must be
+  used when reproducibility matters and future code using `random` outside
+  NEAT could affect sequencing. Full evolution randomness has not been tested
+  because evolution is not implemented.
+- **Not implemented yet:** fitness functions, evaluation over populations,
+  selection/reproduction, `Population.run()`, generations, long training runs,
+  checkpoints/resume, training dashboards, graphical agent play, and SNES
+  emulator integration.
+
 ## Headless Execution
 
 No display, window, or audio device is needed for simulation. The environment
@@ -394,8 +581,9 @@ The loop can enable only physics steps (`step`), skip `Renderer` and
 `AudioManager`, and call `env.reset()` between episodes. No premature
 optimizations are applied; behavior stays consistent with rendered play.
 
-Not implemented yet: neural networks, genomes, populations, fitness
-evaluation, NEAT training, or emulator integration.
+Not implemented yet: fitness functions, evolutionary training, selection,
+checkpoints, or emulator integration. See the NEAT Integration section for the
+implemented network, population, agent, and runner APIs.
 
 ## Running Tests
 
@@ -418,8 +606,12 @@ patrols/stomp/damage, coins and scoring, power-ups, projectiles, interactive
 blocks, effects, asset dimensions/audio validity, audio manager configuration
 and fallback, pixel font, sprite animation helpers, renderer headless smoke,
 session restart behavior, observation vector order/normalization/absence/
-reproducibility, action threshold/conflict/jump-edge behavior, and the
-environment episode API without Pygame.
+reproducibility, action threshold/conflict/jump-edge behavior, environment
+episode API without Pygame, NEAT config loading/validation, network factory
+14-input/4-output contract errors, population initialization/access/network creation,
+NEAT seeds, agent observation-action-controller integration, agent runner
+reset/death/completion/max-step behavior, and headless NEAT execution without
+Pygame.
 
 Regenerate assets or screenshots when desired:
 
@@ -443,6 +635,10 @@ python tools/capture_screenshots.py
 - `observation`: lookahead distance used to detect and normalize nearest gaps,
   enemies, obstacles, and platforms.
 
+`config/neat.ini` contains the pinned NEAT-Python 2.0.0 genome, population,
+species, stagnation, and reproduction settings described above under NEAT
+Integration configuration.
+
 ## Roadmap
 
 1. **Stage 1 (complete):** core Python platformer simulation, physics,
@@ -453,11 +649,14 @@ python tools/capture_screenshots.py
 3. **Milestone 2.1 (complete):** normalized 14-entry observation system,
    four-action controller with jump edge handling, headless environment API,
    and automated tests.
-4. **Stage 2 (next):** integrate NEAT-Python, define agent observation/action
-   mapping and fitness, and build a training loop.
-5. **Stage 3:** evolve additional mechanics and level complexity for training.
-6. **Stage 4:** move the environment closer to the original game.
-7. **Stage 5:** integrate a SNES emulator for memory reading and control.
+4. **Milestone 2.2 (complete):** NEAT-Python configuration, network factory,
+   initial population manager, observation-to-action NEAT agent, headless
+   single-genome runner, reproducibility checks, and tests.
+5. **Milestone 2.3 (next):** fitness evaluation and the evolutionary training
+   loop for populations.
+6. **Stage 3:** evolve additional mechanics and level complexity for training.
+7. **Stage 4:** move the environment closer to the original game.
+8. **Stage 5:** integrate a SNES emulator for memory reading and control.
 
-NEAT and all training-related components remain intentionally out of scope for
-the current stage.
+Full evolutionary training, fitness evaluation, selection, checkpoints, and
+SNES emulation remain intentionally out of scope for the current milestone.
