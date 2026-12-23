@@ -36,10 +36,10 @@ All visuals and audio are original assets generated procedurally by scripts in
 
 ![Game Complete screen](docs/screenshots/game_complete.png)
 
-## Current Status — Stage 1.5
+## Current Status — Milestone 2.1
 
-Stage 1 (core simulation) and Stage 1.5 (retro polish and gameplay expansion)
-are complete:
+Stage 1 (core simulation), Stage 1.5 (retro polish and gameplay expansion),
+and Milestone 2.1 (observation and action interfaces) are complete:
 
 - Original pixel art player sprites with idle, walk, run, jump, fall, hurt,
   death, and victory animations; small, big, and fire forms.
@@ -59,7 +59,9 @@ are complete:
 - Original chiptune background music per theme and original sound effects.
 - Headless simulation with fixed timestep, independent observation API, and
   optional rendering.
-- 74 automated tests that run without opening a window or audio device.
+- Normalized 14-entry observation vector and a four-action threshold
+  controller with jump press/hold/release handling.
+- 104 automated tests that run without opening a window or audio device.
 
 ## Technologies
 
@@ -230,6 +232,7 @@ super-mario-world-neat/
 │   ├── audio/
 │   │   └── audio_manager.py   # Music/SFX playback, toggles, volume, fallback
 │   ├── game/                  # Pygame-independent simulation
+│   │   ├── action_controller.py # Agent outputs to actions with jump edge state
 │   │   ├── blocks.py          # Question, used, and breakable brick blocks
 │   │   ├── camera.py          # Horizontal camera with viewport clamping
 │   │   ├── config.py          # Configuration dataclasses and loaders
@@ -238,6 +241,7 @@ super-mario-world-neat/
 │   │   ├── items.py           # Coins, power-ups, projectiles
 │   │   ├── level.py           # Tile-map loader and collision geometry
 │   │   ├── mario.py           # Player entity and forms
+│   │   ├── observation.py     # Feature extraction and normalization
 │   │   ├── physics.py         # Fixed-timestep physics and AABB resolution
 │   │   └── platform.py        # Solid platforms and obstacles
 │   ├── visualization/
@@ -245,7 +249,7 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 74 headless automated tests
+├── tests/                     # 104 headless automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
 │   ├── generate_art.py        # Original pixel art generator
@@ -258,24 +262,137 @@ Game logic in `src/game/` does not import Pygame. Rendering and audio are
 separate layers, so the environment can run without a window, display, or audio
 device for fast simulation and future training.
 
-## Environment Interface (NEAT-ready)
+## Environment API (NEAT-ready)
 
-The simulation exposes a render-independent API intended for future agents:
+`Environment` exposes a render-independent episode interface in
+`src/game/environment.py`:
 
-- `env.reset()` resets the campaign and returns an observation.
-- `env.step(action)` advances one fixed timestep with `Action(left, right,
-  jump, run, fire)`.
-- `env.restart_level()` restarts the current stage safely.
-- `env.advance_level()` moves from a completed stage to the next stage.
-- `env.drain_events()` returns gameplay events for audio/UI feedback.
-- `env.get_observation()` provides player position, horizontal/vertical
-  velocity, facing, ground contact, form, invulnerability, life state,
-  camera, level progress, stage index/name/theme, total stages, score, coins,
-  lives, nearby obstacles/enemies/coins/power-ups/blocks/projectiles, and
-  completion flags.
+| Operation | Method / property |
+| --- | --- |
+| Start / restart a match | `reset(seed=None)` returns the raw observation dict |
+| Advance one timestep | `step(action=None, dt=None)` uses the fixed timestep by default |
+| Raw observation dict | `get_observation()` |
+| Normalized 14-entry vector | `get_observation_vector()` returns `tuple[float, ...]` |
+| Player state | `get_player_state()` |
+| Enemy states | `get_enemy_states()` (includes dead enemies with `alive=False`) |
+| Progress | `get_progress()` or `progress` (0.0 to 1.0) |
+| Death | `is_dead` (`DEAD` or `GAME_OVER`) |
+| Completion | `is_completed` / `completed` (`COMPLETED` or `GAME_COMPLETE`) |
+| Episode finished | `done` (stage or campaign completed, or game over) |
+| Full status snapshot | `get_status()` |
+| Restart current stage | `restart_level()` |
+| Advance after clearing a stage | `advance_level()` |
+
 - States: `PLAYING`, `DEAD`, `COMPLETED`, `GAME_OVER`, `GAME_COMPLETE`.
+- `Environment(config, level=None, seed=None)` accepts an optional integer
+  seed; `reset(seed=...)` can change it between episodes. The simulation is
+  deterministic and currently uses no random numbers, so the seed is retained
+  as part of the reproducible episode interface.
 - `env.time` tracks deterministic simulation time.
-- `Renderer` is optional; the environment logic works entirely headless.
+- `Renderer` and `AudioManager` are separate layers; the environment never
+  imports Pygame and works entirely headless.
+
+```python
+from game.action_controller import ActionController
+from game.environment import Environment
+
+env = Environment(seed=42)
+controller = ActionController(threshold=0.5)
+
+while not env.done:
+    outputs = [1.0, 0.0, 0.0, 1.0]  # right, left, jump, run
+    action = controller.to_action(outputs)
+    env.step(action)
+    observations = env.get_observation_vector()
+```
+
+Commands `env.step(...)` advance one fixed physics step (`1/60` s by default)
+or a caller-provided `dt`. Stage transitions are explicit: when a stage is
+`COMPLETED`, call `env.advance_level()` to continue the campaign. `env.reset()`
+starts a fresh episode.
+
+## Observation System
+
+`src/game/observation.py` turns game state into a fixed-order numeric vector of
+14 values. Feature extraction (`extract_features(env)`) and normalization
+(`normalize_features(features, config, level_width=..., level_height=...)`) are
+separate steps; `observe(env)` combines both. Extraction reads environment,
+level, and entity state only, never rendering data.
+
+| Index | Name | Observation | Normalization |
+| ---: | --- | --- | --- |
+| 1 | `player_x` | Player left position | `x / level.width`, clamped `[0, 1]` |
+| 2 | `player_y` | Player top position | `y / level.height`, clamped `[0, 1]` |
+| 3 | `velocity_x` | Horizontal velocity | `vx / run_max_speed`, clamped `[-1, 1]` |
+| 4 | `velocity_y` | Vertical velocity | `vy / max_fall_speed`, clamped `[-1, 1]` |
+| 5 | `grounded` | Contact with ground | `1.0` true, `0.0` false |
+| 6 | `running` | Running above walk speed | `1.0` if `abs(vx) > walk_max_speed`, else `0.0` |
+| 7 | `next_gap_distance` | Distance to next hole ahead | `distance / lookahead`, clamped `[0, 1]`; `-1.0` if absent |
+| 8 | `next_gap_width` | Width of next hole ahead | `width / lookahead`, clamped `[0, 1]`; `-1.0` if absent |
+| 9 | `next_enemy_distance` | Distance to next alive enemy ahead | `distance / lookahead`, clamped `[0, 1]`; `-1.0` if absent |
+| 10 | `enemy_vertical_difference` | Enemy center Y minus player center Y | difference `/ level.height`, clamped `[-1, 1]`; `0.0` if absent |
+| 11 | `next_obstacle_distance` | Distance to next pipe/obstacle ahead | `distance / lookahead`, clamped `[0, 1]`; `-1.0` if absent |
+| 12 | `next_platform_distance` | Distance to next platform ahead | `distance / lookahead`, clamped `[0, 1]`; `-1.0` if absent |
+| 13 | `goal_distance` | Horizontal distance to stage finish | `distance / level.width`, clamped `[0, 1]` |
+| 14 | `player_state` | Dead, small, big, or fire state | `dead=0.0`, `small=1/3`, `big=2/3`, `fire=1.0` |
+
+`lookahead` comes from `config.observation.lookahead` (320 units by default).
+Distances are measured from the player's right edge to the object's left edge
+and only objects ahead within the lookahead window are reported. Absence is
+explicit: `-1.0` for distance/width slots; `0.0` for the vertical difference
+(when enemy distance is `-1.0`). Boolean slots use `1.0`/`0.0`. The vector and
+the absence values are deterministic for the same environment state.
+
+## Action Controller
+
+`src/game/action_controller.py` maps numeric agent outputs to game
+`Action` commands without reading keyboard events:
+
+| Output index | Action |
+| ---: | --- |
+| 1 | Right |
+| 2 | Left |
+| 3 | Jump |
+| 4 | Run |
+
+- An output activates its action when `value >= threshold` (default `0.5`,
+  configurable via `ActionController(threshold=...)`).
+- Right and left are mutually exclusive: if both are active, both are turned
+  off for that frame.
+- Other actions combine freely (for example right + jump + run).
+- Jump tracks `JumpState.RELEASED`, `PRESSED`, and `HELD`. A jump occurs on the
+  press edge; holding does not produce repeated jumps. The player must release
+  jump and be on the ground (or land) before a new press can jump again.
+- Outputs must be four finite numbers; invalid input raises `ValueError`.
+- `controller.jump_state`, `jump_pressed`, and `jump_held` expose the current
+  jump phase, and `controller.reset()` clears it between episodes.
+
+The controller is independent of Pygame and can drive the same `Environment`
+used by the manual keyboard loop in `src/main.py`; manual input and agent
+input are not mixed inside the controller.
+
+## Headless Execution
+
+No display, window, or audio device is needed for simulation. The environment
+logic in `src/game/` does not import Pygame; rendering and audio live in
+separate packages and are only instantiated by `src/main.py` or the
+visualization tools.
+
+```bash
+PYTHONPATH=src python -c "
+from game.environment import Environment
+from game.physics import Action
+env = Environment(seed=1)
+for _ in range(60):
+    env.step(Action(right=True, run=True))
+print(env.get_status())
+print(env.get_observation_vector())
+"
+```
+
+The loop can enable only physics steps (`step`), skip `Renderer` and
+`AudioManager`, and call `env.reset()` between episodes. No premature
+optimizations are applied; behavior stays consistent with rendered play.
 
 Not implemented yet: neural networks, genomes, populations, fitness
 evaluation, NEAT training, or emulator integration.
@@ -300,7 +417,9 @@ invulnerability and respawn, tile map loading, campaign progression, enemy
 patrols/stomp/damage, coins and scoring, power-ups, projectiles, interactive
 blocks, effects, asset dimensions/audio validity, audio manager configuration
 and fallback, pixel font, sprite animation helpers, renderer headless smoke,
-and session restart behavior.
+session restart behavior, observation vector order/normalization/absence/
+reproducibility, action threshold/conflict/jump-edge behavior, and the
+environment episode API without Pygame.
 
 Regenerate assets or screenshots when desired:
 
@@ -321,7 +440,8 @@ python tools/capture_screenshots.py
 - `rules`: starting lives, invulnerability time, death/respawn delay,
   completion life bonus, fireball cooldown and max fireballs.
 - `audio`: music/SFX enabled defaults and volume.
-- `observation`: lookahead settings.
+- `observation`: lookahead distance used to detect and normalize nearest gaps,
+  enemies, obstacles, and platforms.
 
 ## Roadmap
 
@@ -330,11 +450,14 @@ python tools/capture_screenshots.py
 2. **Stage 1.5 (complete):** original retro pixel art/audio, tileset and
    parallax rendering, HUD/menus, enemies, power-ups, blocks, scoring, lives,
    three stages, and campaign progression.
-3. **Stage 2 (next):** integrate NEAT-Python, define agent observation/action
+3. **Milestone 2.1 (complete):** normalized 14-entry observation system,
+   four-action controller with jump edge handling, headless environment API,
+   and automated tests.
+4. **Stage 2 (next):** integrate NEAT-Python, define agent observation/action
    mapping and fitness, and build a training loop.
-4. **Stage 3:** evolve additional mechanics and level complexity for training.
-5. **Stage 4:** move the environment closer to the original game.
-6. **Stage 5:** integrate a SNES emulator for memory reading and control.
+5. **Stage 3:** evolve additional mechanics and level complexity for training.
+6. **Stage 4:** move the environment closer to the original game.
+7. **Stage 5:** integrate a SNES emulator for memory reading and control.
 
 NEAT and all training-related components remain intentionally out of scope for
 the current stage.
