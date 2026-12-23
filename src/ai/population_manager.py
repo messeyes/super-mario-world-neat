@@ -14,6 +14,7 @@ class PopulationManager:
         config: neat.Config | str | Path | None = None,
         *,
         seed: int | None = None,
+        population: neat.Population | None = None,
     ):
         if config is None or isinstance(config, (str, Path)):
             config = load_neat_config(config)
@@ -22,9 +23,15 @@ class PopulationManager:
             isinstance(seed, bool) or not isinstance(seed, int)
         ):
             raise TypeError("seed must be an int or None")
+        if population is not None and not isinstance(population, neat.Population):
+            raise TypeError("population must be a neat.Population or None")
         self.requested_seed = seed
         self.seed = self.config.seed if seed is None else seed
-        self.population = neat.Population(self.config, seed=seed)
+        self.population = (
+            neat.Population(self.config, seed=seed)
+            if population is None
+            else population
+        )
         self.network_factory = NetworkFactory(self.config)
 
     @property
