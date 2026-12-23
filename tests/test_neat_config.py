@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import neat
 import pytest
 
 from ai.config_loader import (
@@ -42,6 +45,19 @@ def test_loaded_config_is_compatible_with_installed_neat():
     assert config.genome_config.input_keys == [-1, -2, -3, -4, -5, -6, -7,
                                                -8, -9, -10, -11, -12, -13, -14]
     assert config.genome_config.output_keys == [0, 1, 2, 3]
+
+
+def test_installed_neat_version_matches_pinned_requirement():
+    requirements = (
+        Path(__file__).resolve().parents[1] / "requirements.txt"
+    ).read_text(encoding="utf-8")
+    pinned = next(
+        line.split("==", 1)[1].strip()
+        for line in requirements.splitlines()
+        if line.strip().startswith("neat-python==")
+    )
+
+    assert neat.__version__ == pinned == "2.0.0"
 
 
 def test_missing_config_file_has_clear_error(tmp_path):
