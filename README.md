@@ -4,10 +4,10 @@ A small retro 16-bit style 2D platformer environment written in Python with
 Pygame, inspired by classic Super Mario World games and built as the foundation
 for a future NEAT (NeuroEvolution of Augmenting Topologies) experiment.
 
-**NEAT training is partially integrated.** Milestone 2.3 provides fitness
-evaluation, official NEAT-Python evolution through `Population.run()`, and a
-headless training CLI. Checkpoints, training dashboards, graphical agent play,
-and SNES emulation are not implemented yet.
+**NEAT training supports headless and live visual modes.** Milestone 2.4 adds
+a live training window with episode/generation statistics and a history graph,
+plus visual playback of the best genome found in memory. Checkpoints, training
+dashboards, distributed training, and SNES emulation are not implemented yet.
 
 ## Screenshots
 
@@ -36,12 +36,18 @@ All visuals and audio are original assets generated procedurally by scripts in
 
 ![Game Complete screen](docs/screenshots/game_complete.png)
 
-## Current Status — Milestone 2.3
+### Visual training and best-agent playback
+
+![Visual training viewer](docs/screenshots/visual_training.png)
+
+![Best agent playback](docs/screenshots/best_agent.png)
+
+## Current Status — Milestone 2.4
 
 Stage 1 (core simulation), Stage 1.5 (retro polish and gameplay expansion),
 Milestone 2.1 (observation and action interfaces), Milestone 2.2
-(NEAT-Python integration), and Milestone 2.3 (fitness and evolution) are
-complete:
+(NEAT-Python integration), Milestone 2.3 (fitness and evolution), and
+Milestone 2.4 (visual training and live agent viewer) are complete:
 
 - Original pixel art player sprites with idle, walk, run, jump, fall, hurt,
   death, and victory animations; small, big, and fire forms.
@@ -68,7 +74,11 @@ complete:
 - Progress-oriented fitness evaluation, fair per-genome evaluator, official
   `Population.run()` evolution loop with per-generation statistics, and a
   headless training CLI with reproducibility controls.
-- 177 automated tests that run without opening a window or audio device.
+- Optional live visual training viewer showing the actual NEAT-controlled
+  Mario episode, episode/generation panels, and best/mean/progress history
+  graph, plus visual playback of the in-memory best genome.
+- 197 automated tests that run with dummy SDL drivers when rendering is
+  exercised; ordinary headless tests never open a window or initialize Pygame.
 
 ## Technologies
 
@@ -255,7 +265,11 @@ super-mario-world-neat/
 │   │   ├── neat_agent.py      # Observations -> network -> ActionController -> Action
 │   │   ├── network_factory.py # Official FeedForwardNetwork construction
 │   │   ├── population_manager.py # Initial population, genomes, and networks
-│   │   └── train.py           # Headless training CLI entry point
+│   │   ├── train.py           # Headless/visual training CLI entry point
+│   │   └── visualizer/        # Optional Pygame viewer (not imported headless)
+│   │       ├── window.py      # Shared window, controls, speed, and cleanup
+│   │       ├── training_viewer.py # Live episode/gen stats and history graph
+│   │       └── best_agent_viewer.py # In-memory best-genome playback
 │   ├── audio/
 │   │   └── audio_manager.py   # Music/SFX playback, toggles, volume, fallback
 │   ├── game/                  # Pygame-independent simulation
@@ -276,7 +290,7 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 177 headless automated tests
+├── tests/                     # 197 automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
 │   ├── generate_art.py        # Original pixel art generator
@@ -406,11 +420,12 @@ speciation, population initialization, and network construction directly, while
 the game keeps its own deterministic observation and action interfaces. NEAT is
 a good fit for this platformer experiment: it can start with small networks and
 gradually grow topology, and population diversity is maintained through
-speciation. Milestones 2.2 and 2.3 integrate NEAT-Python 2.0.0 from initial
+speciation. Milestones 2.2 through 2.4 integrate NEAT-Python 2.0.0 from initial
 population creation through deterministic episode evaluation, fitness
-assignment, and multi-generation evolution using the official `Population.run()`
-API. Checkpoints, dashboards, distributed training, and graphical training are
-not part of this milestone.
+assignment, multi-generation evolution using the official `Population.run()`
+API, and optional live visual training and best-agent playback. Checkpoints,
+training dashboards, distributed training, and SNES emulation are not part of
+this milestone.
 
 ### Installing and verifying NEAT-Python
 
@@ -670,11 +685,105 @@ PYTHONPATH=src python -m ai.train \
   genomes.
 - `--max-steps` (positive int) defaults to `1000`.
 
-The command is headless, prints each generation line, then prints a
+The command is headless by default, prints each generation line, then prints a
 `Best genome:` line with id, fitness, generation, stage, progress, completed,
 died, timesteps, and signed distance. It returns exit code `0` on normal
 completion, `130` when interrupted, and `2` for invalid arguments or invalid or
-missing NEAT configuration. Full graphical rendering is not used.
+missing NEAT configuration. Full graphical rendering is not used unless
+`--visual` or `--show-best` is requested.
+
+### Visual training and live agent viewer
+
+The optional visualizer lives in `src/ai/visualizer/` and is intentionally
+isolated from fitness, evaluation, and evolution logic. It reuses the existing
+game `Renderer` on an external surface sized for the game view plus a 320-pixel
+side panel. It controls Pygame initialization and shutdown, and keeps no
+references to finished environments or agents. Headless runs never import
+Pygame or the visualizer modules.
+
+| Mode | Command behavior |
+| --- | --- |
+| Headless (default) | No window, no Pygame import, fastest evaluation. |
+| Visual training | `--visual` opens the game window and draws the agent being evaluated. |
+| Best-agent playback | `--show-best` replays the in-memory best genome after training. |
+
+#### Visual training commands
+
+The standard headless command is unchanged:
+
+```bash
+PYTHONPATH=src python -m ai.train \
+  --config config/neat.ini --generations 50 --seed 42 --env-seed 7 --max-steps 1000
+```
+
+Add the live viewer with `--visual`:
+
+```bash
+PYTHONPATH=src python -m ai.train \
+  --config config/neat.ini --generations 50 --seed 42 --env-seed 7 --max-steps 1000 \
+  --visual
+```
+
+Tune graphics updates and how often agents are drawn with `--fps` and
+`--render-every`, then replay the in-memory best genome with `--show-best`:
+
+```bash
+PYTHONPATH=src python -m ai.train \
+  --config config/neat.ini --generations 5 --seed 42 --env-seed 7 --max-steps 500 \
+  --visual --fps 60 --render-every 4 --show-best --best-seed 7
+```
+
+- `--visual` enables live rendering while each genome is evaluated; it is off
+  by default.
+- `--fps` (positive int, default `60`) caps graphics update rate.
+- `--render-every` (positive int, default `1`) renders one out of every N
+  evaluated genomes, starting with the first agent. Other agents are still
+  evaluated normally and update generation statistics.
+- `--show-best` opens a fresh window after training and plays the best genome
+  recovered from memory; no checkpoint is written or read.
+- `--best-seed` (int, default `--env-seed`) chooses the new environment seed
+  for best-agent playback.
+
+#### Window controls
+
+| Input | Effect |
+| --- | --- |
+| `ESC` or close window | Safely interrupts training/playback, closes resources, exit code `130`. |
+| `SPACE` | Pauses/resumes visualization; simulation steps do not advance while paused. |
+| `+` / `=` | Increases visual speed (visual pacing only). |
+| `-` | Decreases visual speed (visual pacing only). |
+
+Speed and `--fps`/`--render-every` change only wall-clock pacing and how often
+frames are drawn. The fixed-timestep simulation still executes the exact same
+number of steps and actions, and the 14-observation/4-action contracts, fitness
+formula, evolution logic, `Population.run()` behavior, and seed policy are
+unchanged. Visual and headless runs with the same configuration and seeds
+produce the same training results.
+
+#### Live panels and history
+
+During visual training the left side shows the actual Mario environment drawn
+by the existing renderer (sprites, tiles, enemies, items, HUD, overlays, and
+stage progress). The right side shows:
+
+- **Episode panel:** current generation, genome id, fitness (`CALCULATING`
+  while the episode is running, then the final value), stage progress, steps
+  executed, Mario form/state, distance traveled, died, and completed.
+- **Generation panel:** current generation, total genomes, evaluated genomes,
+  best/mean fitness of the generation, best progress, completed count, and
+  species count.
+- **History graph:** simple Pygame plots updated at the end of every
+  generation for best fitness, mean fitness, and best progress.
+
+#### Best-agent visual playback
+
+`--show-best` uses the `best_genome` returned in memory by the NEAT run,
+creates a new network and a fresh environment with the configurable playback
+seed, and shows the agent playing until death, stage completion, or
+`max_steps`. The final frame/panel and console print the final episode result
+(state, stage, progress, completed, died, timesteps, distance). Playback
+supports the same `ESC`, `SPACE`, `+`, and `-` controls. It does not implement
+checkpoint persistence, resuming training, or stage auto-advance.
 
 ### Reproducibility and limitations
 
@@ -695,10 +804,14 @@ missing NEAT configuration. Full graphical rendering is not used.
   genome over repeated short training runs. NEAT uses process-global randomness,
   so the same seed must be used while avoiding unrelated `random` calls during
   a run. Separate seeded RNG streams are not implemented.
+- Visual mode is a non-intrusive observer over the same evaluator/evolution
+  path and uses the same seeds and environment; only wall-clock pacing and
+  drawing differ. Tests compare visual and headless training outputs under
+  identical settings.
 - Training is sequential and in-process. **Not implemented yet:** checkpoints or
-  resume, training dashboards, graphical agent play, parallel/distributed
-  evaluation, multi-stage automatic training, intermediate validation against
-  unseen seeds, and SNES emulator integration.
+  resume, training dashboards, parallel/distributed evaluation, multi-stage
+  automatic training, intermediate validation against unseen seeds, and SNES
+  emulator integration.
 
 ## Headless Execution
 
@@ -723,10 +836,11 @@ The loop can enable only physics steps (`step`), skip `Renderer` and
 `AudioManager`, and call `env.reset()` between episodes. No premature
 optimizations are applied; behavior stays consistent with rendered play.
 
-Fitness evaluation, evolutionary training, and the training CLI are headless
-and documented in the NEAT Integration section. Not implemented yet:
-checkpoints/resume, training dashboards, graphical agent play, distributed
-training, or emulator integration.
+Fitness evaluation, evolutionary training, and the default training CLI remain
+headless; the optional visual viewer is documented in the NEAT Integration
+section and is never imported in headless mode. Not implemented yet:
+checkpoints/resume, training dashboards, distributed training, or emulator
+integration.
 
 ## Running Tests
 
@@ -758,7 +872,10 @@ Pygame, progress/survival/completion fitness behavior, backward-movement and
 death-progress cases, per-genome fitness assignment and environment-seed
 fairness, multi-generation evolution and reporter statistics, best-genome
 metadata association, training reproducibility, graceful interruption, CLI
-argument/config validation, and headless training output.
+argument/config validation, headless training output, visualizer window/
+controls/cleanup, episode and generation panel updates, history graph updates,
+best-agent playback, visual/headless result equivalence, and headless runs
+never importing Pygame.
 
 Regenerate assets or screenshots when desired:
 
@@ -803,10 +920,14 @@ Integration configuration.
    fair per-genome evaluator, official `Population.run()` evolution loop with
    terminal-readable generation statistics and best-genome tracking, headless
    training CLI, graceful interruption, reproducibility checks, and tests.
-6. **Stage 3:** evolve additional mechanics and level complexity for training.
-7. **Stage 4:** move the environment closer to the original game.
-8. **Stage 5:** integrate a SNES emulator for memory reading and control.
+6. **Milestone 2.4 (complete):** optional live visual training viewer reusing
+   the existing renderer, episode/generation panels, fitness/progress history
+   graph, window controls, visual/headless equivalence tests, and in-memory
+   best-genome visual playback.
+7. **Stage 3:** evolve additional mechanics and level complexity for training.
+8. **Stage 4:** move the environment closer to the original game.
+9. **Stage 5:** integrate a SNES emulator for memory reading and control.
 
-Checkpoints/resume, training dashboards, graphical agent play, distributed
-training, multi-stage automatic training, and SNES emulation remain
-intentionally out of scope for the current milestone.
+Checkpoints/resume, training dashboards, distributed training, multi-stage
+automatic training, and SNES emulation remain intentionally out of scope for the
+current milestone.
