@@ -148,6 +148,45 @@ def test_runner_environment_seed_is_configurable_and_reproducible(small_neat_con
     assert explicit_env.seed == 7
 
 
+def test_runner_records_max_progress_for_episode(small_neat_config):
+    genome = first_genome(small_neat_config)
+    env = Environment(level=flat_level(), seed=0)
+    runner = AgentRunner(small_neat_config, env=env, max_steps=20)
+
+    result = runner.run_genome(genome)
+
+    assert result.max_progress == pytest.approx(env.get_progress())
+    assert result.max_progress > 0.0
+
+
+def test_runner_backward_movement_has_zero_progress():
+    config_path = Path(__file__).resolve().parents[1] / "config" / "neat.ini"
+    runner = AgentRunner(config_path, max_steps=100, seed=7)
+    manager = PopulationManager(config_path, seed=1)
+    genome = manager.get_genome(manager.genome_ids[0])
+
+    result = runner.run_genome(genome)
+
+    assert result.distance_traveled < 0.0
+    assert result.max_progress == 0.0
+
+
+def test_runner_reset_seed_restores_repeatable_episode_state(small_neat_config):
+    genome = first_genome(small_neat_config)
+    runner = AgentRunner(small_neat_config, max_steps=5, seed=7)
+
+    first = runner.run_genome(genome, seed=7)
+    first_observation = runner.env.get_observation_vector()
+    runner.env.time = 99.0
+    runner.env.step()
+    second = runner.run_genome(genome, seed=7)
+
+    assert second == first
+    assert runner.env.seed == 7
+    assert runner.env.get_observation_vector() == first_observation
+    assert runner.env.get_progress() == pytest.approx(second.max_progress)
+
+
 def test_runner_runs_headless_without_pygame_or_display():
     root = Path(__file__).resolve().parents[1]
     code = (

@@ -19,6 +19,7 @@ class EpisodeResult:
     stage: int
     died: bool
     completed: bool
+    max_progress: float
 
 
 class AgentRunner:
@@ -47,11 +48,17 @@ class AgentRunner:
     def seed(self) -> int | None:
         return self.env.seed
 
-    def run_genome(self, genome: neat.DefaultGenome) -> EpisodeResult:
+    def run_genome(
+        self,
+        genome: neat.DefaultGenome,
+        *,
+        seed: int | None = None,
+    ) -> EpisodeResult:
         network = self.network_factory.create_network(genome)
         agent = NeatAgent(network)
-        self.env.reset()
+        self.env.reset(seed=seed)
         start_x = self.env.player.x
+        max_progress = min(1.0, max(0.0, self.env.get_progress()))
         timesteps = 0
 
         while (
@@ -62,6 +69,10 @@ class AgentRunner:
             action = agent.act(self.env)
             self.env.step(action)
             timesteps += 1
+            max_progress = max(
+                max_progress,
+                min(1.0, max(0.0, self.env.get_progress())),
+            )
 
         return EpisodeResult(
             timesteps=timesteps,
@@ -70,4 +81,5 @@ class AgentRunner:
             stage=self.env.level_index,
             died=self.env.is_dead,
             completed=self.env.is_completed,
+            max_progress=max_progress,
         )

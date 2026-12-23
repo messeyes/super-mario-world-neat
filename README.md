@@ -4,10 +4,10 @@ A small retro 16-bit style 2D platformer environment written in Python with
 Pygame, inspired by classic Super Mario World games and built as the foundation
 for a future NEAT (NeuroEvolution of Augmenting Topologies) experiment.
 
-**NEAT is partially integrated.** Milestone 2.2 provides NEAT-Python
-configuration, genome networks, initial population management, and a headless
-agent runner. Full evolutionary training, fitness evaluation, selection, and
-checkpoints are not implemented yet.
+**NEAT training is partially integrated.** Milestone 2.3 provides fitness
+evaluation, official NEAT-Python evolution through `Population.run()`, and a
+headless training CLI. Checkpoints, training dashboards, graphical agent play,
+and SNES emulation are not implemented yet.
 
 ## Screenshots
 
@@ -36,11 +36,12 @@ All visuals and audio are original assets generated procedurally by scripts in
 
 ![Game Complete screen](docs/screenshots/game_complete.png)
 
-## Current Status — Milestone 2.2
+## Current Status — Milestone 2.3
 
 Stage 1 (core simulation), Stage 1.5 (retro polish and gameplay expansion),
-Milestone 2.1 (observation and action interfaces), and Milestone 2.2
-(NEAT-Python integration) are complete:
+Milestone 2.1 (observation and action interfaces), Milestone 2.2
+(NEAT-Python integration), and Milestone 2.3 (fitness and evolution) are
+complete:
 
 - Original pixel art player sprites with idle, walk, run, jump, fall, hurt,
   death, and victory animations; small, big, and fire forms.
@@ -64,7 +65,10 @@ Milestone 2.1 (observation and action interfaces), and Milestone 2.2
   controller with jump press/hold/release handling.
 - NEAT-Python 2.0.0 configuration, feed-forward network factory, initial
   population manager, NEAT agent, and headless single-genome runner.
-- 145 automated tests that run without opening a window or audio device.
+- Progress-oriented fitness evaluation, fair per-genome evaluator, official
+  `Population.run()` evolution loop with per-generation statistics, and a
+  headless training CLI with reproducibility controls.
+- 177 automated tests that run without opening a window or audio device.
 
 ## Technologies
 
@@ -241,13 +245,17 @@ super-mario-world-neat/
 │   └── levels/                # level1.json / level2.json / level3.json tile maps
 ├── docs/screenshots/          # Real captures rendered by the game
 ├── src/
-│   ├── ai/                    # NEAT-Python integration (Milestone 2.2)
+│   ├── ai/                    # NEAT-Python integration and evolution
 │   │   ├── __init__.py
 │   │   ├── agent_runner.py    # Headless single-genome episode runner
 │   │   ├── config_loader.py   # NEAT config loading and schema validation
+│   │   ├── evaluator.py       # Fair per-genome fitness evaluation
+│   │   ├── evolution.py       # Population.run() loop, reporter, results
+│   │   ├── fitness.py         # Deterministic progress-oriented fitness
 │   │   ├── neat_agent.py      # Observations -> network -> ActionController -> Action
 │   │   ├── network_factory.py # Official FeedForwardNetwork construction
-│   │   └── population_manager.py # Initial population, genomes, and networks
+│   │   ├── population_manager.py # Initial population, genomes, and networks
+│   │   └── train.py           # Headless training CLI entry point
 │   ├── audio/
 │   │   └── audio_manager.py   # Music/SFX playback, toggles, volume, fallback
 │   ├── game/                  # Pygame-independent simulation
@@ -268,7 +276,7 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 145 headless automated tests
+├── tests/                     # 177 headless automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
 │   ├── generate_art.py        # Original pixel art generator
@@ -398,8 +406,11 @@ speciation, population initialization, and network construction directly, while
 the game keeps its own deterministic observation and action interfaces. NEAT is
 a good fit for this platformer experiment: it can start with small networks and
 gradually grow topology, and population diversity is maintained through
-speciation. This milestone integrates NEAT-Python 2.0.0 only up to population
-initialization and running one genome; it does **not** evolve or train agents.
+speciation. Milestones 2.2 and 2.3 integrate NEAT-Python 2.0.0 from initial
+population creation through deterministic episode evaluation, fitness
+assignment, and multi-generation evolution using the official `Population.run()`
+API. Checkpoints, dashboards, distributed training, and graphical training are
+not part of this milestone.
 
 ### Installing and verifying NEAT-Python
 
@@ -527,36 +538,167 @@ print(result.timesteps, result.distance_traveled, result.final_state)
 print(result.stage, result.died, result.completed)
 ```
 
-`EpisodeResult` reports `timesteps`, `distance_traveled` (horizontal
+`EpisodeResult` reports `timesteps`, `distance_traveled` (signed horizontal
 displacement from episode start), `final_state`, `stage` (current level index),
-`died` (`DEAD` or `GAME_OVER`), and `completed` (`COMPLETED` or
-`GAME_COMPLETE`). `AgentRunner` also accepts an existing `Environment` for
-custom levels/tests, calls `env.reset()` for every genome, and never imports
-Pygame. No fitness value is computed or assigned.
+`died` (`DEAD` or `GAME_OVER`), `completed` (`COMPLETED` or `GAME_COMPLETE`),
+and `max_progress` (maximum 0.0–1.0 `env.get_progress()` observed during the
+episode). `AgentRunner` also accepts an existing `Environment` for custom
+levels/tests, calls `env.reset(seed=...)` for every genome, accepts an optional
+per-run seed, and never imports Pygame. `AgentRunner` reports the episode only;
+fitness assignment and generation tracking belong to the evaluator and
+evolution layers below.
+
+`distance_traveled` is informational and is not used as a reward. Backward
+movement produces a negative value: with the default `config/neat.ini`
+(`seed=0`) and an early seed, a genome can move the player from `spawn_x=60`
+back to `x=0`, yielding `distance_traveled=-60.0` and `max_progress=0.0`.
+That is expected signed displacement, not a physics or progress bug.
+
+### Fitness evaluation
+
+`src/ai/fitness.py` defines `compute_fitness(episode, max_steps)`:
+
+```text
+fitness = 100 * progress
+        + (100 if episode.completed else 0)
+        + 10 * (timesteps / max_steps) * progress
+```
+
+- `progress` is `episode.max_progress`, the maximum normalized
+  `env.get_progress()` reached during the episode, clamped to `[0, 1]`.
+- `timesteps` is clamped to non-negative and capped at `max_steps` in the
+  survival ratio.
+- Forward progress is primary. Stage completion adds a fixed 100-point bonus,
+  which is larger than any non-completion survival bonus.
+- Survival is secondary and multiplies `progress`, so an agent that stands
+  still or backtracks receives `0.0` no matter how long it survives.
+- Progress is preserved after death: dying does not erase the best progress
+  reached earlier in the episode.
+- `distance_traveled` is ignored. Examples: stationary = `0.0`; backward
+  `-60.0` with zero progress = `0.0`; 50% progress at 250/1000 steps =
+  `51.25`; death after 40% progress at 200/1000 steps = `40.8`; completing with
+  full progress at 100/1000 steps = `201.0`.
+
+Fitness is deterministic for the same episode and `max_steps`; invalid
+`max_steps` values raise `TypeError` or `ValueError`.
+
+### Evaluator
+
+`Evaluator(config, env_seed=0, max_steps=1000)` reuses `AgentRunner`,
+`NetworkFactory`, `NeatAgent`, `ActionController`, and `Environment`:
+
+```python
+from ai.evaluator import Evaluator
+
+evaluator = Evaluator(config, env_seed=7, max_steps=500)
+evaluation = evaluator.evaluate_genome(genome)
+print(evaluation.genome_key, evaluation.fitness, evaluation.episode.max_progress)
+```
+
+- `evaluate_genome(genome)` runs one episode, computes fitness, assigns
+  `genome.fitness`, and returns `GenomeEvaluation(genome_key, fitness, episode)`.
+- `evaluate_population([(key, genome), ...])` evaluates each genome, assigns
+  each genome's own fitness, stores `last_results` keyed by `genome.key`, and
+  returns the same dictionary.
+- Every genome uses the same configured environment seed, independent of the
+  NEAT seed. Each episode creates a fresh network/controller and calls
+  `env.reset(seed=env_seed)`, so episode state does not leak between genomes.
+- The environment seed is validated as an integer and `max_steps` as a positive
+  integer.
+
+### Evolution and training
+
+`EvolutionTrainer` uses `PopulationManager` and calls the official
+`Population.run(fitness_function, n=generations)` without manual selection,
+crossover, or mutation:
+
+```python
+from ai.evolution import EvolutionTrainer
+
+trainer = EvolutionTrainer(
+    "config/neat.ini",
+    generations=2,
+    neat_seed=42,
+    env_seed=7,
+    max_steps=200,
+)
+result = trainer.run()
+print(result.generations_run, result.best_fitness)
+print(result.best_generation, result.best_episode)
+```
+
+`TrainingReporter` subclasses `neat.reporting.BaseReporter` and prints one
+terminal-readable line per generation:
+
+```text
+Generation 0 | best=... | mean=... | min=... | species=... | evaluated=... | best_progress=... | completed=...
+```
+
+`GenerationStats` records generation, best/mean/min fitness, species count,
+evaluated genomes, best progress among the population, and completed count.
+`TrainingResult` reports generations run, all generation stats, the best genome
+selected by NEAT, the generation where it was found, its fitness, its episode
+result (including `completed` and `max_progress`), and whether training was
+interrupted. Best-genome metadata is captured per generation and updated only
+when NEAT reports a strictly higher fitness, so a late generation cannot attach
+its episode to an earlier best genome.
+
+A training episode stops at stage completion, death, or `max_steps`.
+Completing a stage ends that genome's episode and earns the completion bonus;
+it does not automatically stop the whole training run or advance to another
+stage. Training stops after `generations`, or earlier through the official NEAT
+fitness termination settings (`fitness_criterion` and `fitness_threshold` in
+`config/neat.ini`). `KeyboardInterrupt` is caught and returns the completed
+generations and best genome found so far.
+
+### Headless training CLI
+
+```bash
+PYTHONPATH=src python -m ai.train \
+  --config config/neat.ini \
+  --generations 2 \
+  --seed 42 \
+  --env-seed 7 \
+  --max-steps 200
+```
+
+- `--config` defaults to `config/neat.ini`.
+- `--generations` (positive int) defaults to `10`.
+- `--seed` overrides the NEAT seed; when omitted, the `[NEAT] seed` from the
+  config is used.
+- `--env-seed` (int, default `0`) is the fixed episode seed shared by all
+  genomes.
+- `--max-steps` (positive int) defaults to `1000`.
+
+The command is headless, prints each generation line, then prints a
+`Best genome:` line with id, fitness, generation, stage, progress, completed,
+died, timesteps, and signed distance. It returns exit code `0` on normal
+completion, `130` when interrupted, and `2` for invalid arguments or invalid or
+missing NEAT configuration. Full graphical rendering is not used.
 
 ### Reproducibility and limitations
 
-- **Environment seed:** pass `seed=` to `Environment` or `AgentRunner`; it is
-  validated as an integer (or `None`), retained across `reset()`, and
-  overridable with `reset(seed=...)`. The current simulation is deterministic
-  and does not use random numbers, so the seed is part of the reproducible
-  interface rather than driving random events.
+- **Environment seed:** pass `seed=` to `Environment` or `AgentRunner`, or
+  configure `env_seed`/`--env-seed` for evaluation and training. Every genome in
+  a population is evaluated with the same environment seed. The current
+  simulation is deterministic and does not use random numbers, so the seed is
+  part of the reproducible interface rather than driving random events.
 - **NEAT seed:** NEAT-Python's `Population` seeds Python's process-wide
   `random` module from its `seed` argument, falling back to `config.seed` from
-  `config/neat.ini`. The environment seed is separate and does **not** control
-  NEAT initialization. Use the same pinned version, configuration file, and
-  NEAT seed to reproduce initial genomes/networks; `PopulationManager(config,
-  seed=...)` overrides the config seed.
-- Verified behavior: identical NEAT config/seed produces identical initial
-  genome weights/biases in tests; different NEAT seeds produce different
-  populations. NEAT uses process-global randomness, so the same seed must be
-  used when reproducibility matters and future code using `random` outside
-  NEAT could affect sequencing. Full evolution randomness has not been tested
-  because evolution is not implemented.
-- **Not implemented yet:** fitness functions, evaluation over populations,
-  selection/reproduction, `Population.run()`, generations, long training runs,
-  checkpoints/resume, training dashboards, graphical agent play, and SNES
-  emulator integration.
+  `config/neat.ini`. Initial genome creation and evolution reproduction draw
+  from that global stream. The environment seed is separate and does **not**
+  control NEAT initialization or evolution.
+- Reproducibility requires the same pinned NEAT-Python version, configuration
+  file, NEAT seed, environment seed, `max_steps`, and generation count. Tests
+  verify identical initial populations for equal NEAT seeds, repeatable
+  episodes for equal environment seeds, and identical generation stats and best
+  genome over repeated short training runs. NEAT uses process-global randomness,
+  so the same seed must be used while avoiding unrelated `random` calls during
+  a run. Separate seeded RNG streams are not implemented.
+- Training is sequential and in-process. **Not implemented yet:** checkpoints or
+  resume, training dashboards, graphical agent play, parallel/distributed
+  evaluation, multi-stage automatic training, intermediate validation against
+  unseen seeds, and SNES emulator integration.
 
 ## Headless Execution
 
@@ -581,9 +723,10 @@ The loop can enable only physics steps (`step`), skip `Renderer` and
 `AudioManager`, and call `env.reset()` between episodes. No premature
 optimizations are applied; behavior stays consistent with rendered play.
 
-Not implemented yet: fitness functions, evolutionary training, selection,
-checkpoints, or emulator integration. See the NEAT Integration section for the
-implemented network, population, agent, and runner APIs.
+Fitness evaluation, evolutionary training, and the training CLI are headless
+and documented in the NEAT Integration section. Not implemented yet:
+checkpoints/resume, training dashboards, graphical agent play, distributed
+training, or emulator integration.
 
 ## Running Tests
 
@@ -610,8 +753,12 @@ reproducibility, action threshold/conflict/jump-edge behavior, environment
 episode API without Pygame, NEAT config loading/validation, network factory
 14-input/4-output contract errors, population initialization/access/network creation,
 NEAT seeds, agent observation-action-controller integration, agent runner
-reset/death/completion/max-step behavior, and headless NEAT execution without
-Pygame.
+reset/death/completion/max-step behavior, headless NEAT execution without
+Pygame, progress/survival/completion fitness behavior, backward-movement and
+death-progress cases, per-genome fitness assignment and environment-seed
+fairness, multi-generation evolution and reporter statistics, best-genome
+metadata association, training reproducibility, graceful interruption, CLI
+argument/config validation, and headless training output.
 
 Regenerate assets or screenshots when desired:
 
@@ -652,11 +799,14 @@ Integration configuration.
 4. **Milestone 2.2 (complete):** NEAT-Python configuration, network factory,
    initial population manager, observation-to-action NEAT agent, headless
    single-genome runner, reproducibility checks, and tests.
-5. **Milestone 2.3 (next):** fitness evaluation and the evolutionary training
-   loop for populations.
+5. **Milestone 2.3 (complete):** deterministic progress-oriented fitness,
+   fair per-genome evaluator, official `Population.run()` evolution loop with
+   terminal-readable generation statistics and best-genome tracking, headless
+   training CLI, graceful interruption, reproducibility checks, and tests.
 6. **Stage 3:** evolve additional mechanics and level complexity for training.
 7. **Stage 4:** move the environment closer to the original game.
 8. **Stage 5:** integrate a SNES emulator for memory reading and control.
 
-Full evolutionary training, fitness evaluation, selection, checkpoints, and
-SNES emulation remain intentionally out of scope for the current milestone.
+Checkpoints/resume, training dashboards, graphical agent play, distributed
+training, multi-stage automatic training, and SNES emulation remain
+intentionally out of scope for the current milestone.
