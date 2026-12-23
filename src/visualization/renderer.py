@@ -25,13 +25,23 @@ CYAN = (132, 230, 255)
 
 
 class Renderer:
-    def __init__(self, config: GameConfig):
+    def __init__(
+        self,
+        config: GameConfig,
+        *,
+        screen: pygame.Surface | None = None,
+        auto_flip: bool = True,
+    ):
         self.config = config
         self.width = config.window.width
         self.height = config.window.height
-        pygame.init()
-        self.screen = pygame.display.set_mode((self.width, self.height))
-        pygame.display.set_caption(config.window.title)
+        if screen is None:
+            pygame.init()
+            self.screen = pygame.display.set_mode((self.width, self.height))
+            pygame.display.set_caption(config.window.title)
+        else:
+            self.screen = screen
+        self.auto_flip = auto_flip
         self.clock = pygame.time.Clock()
         self.sprites = SpriteBank()
         self.fonts = {scale: PixelFont(scale) for scale in range(1, 6)}
@@ -76,7 +86,8 @@ class Renderer:
             self._draw_game_over(env)
         elif env.state is GameState.GAME_COMPLETE:
             self._draw_game_complete(env)
-        pygame.display.flip()
+        if self.auto_flip:
+            pygame.display.flip()
 
     def _draw_world(self, env: Environment) -> None:
         self._draw_background(env)
