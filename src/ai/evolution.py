@@ -8,7 +8,18 @@ import neat
 from ai.agent_runner import EpisodeResult
 from ai.config_loader import load_neat_config, validate_neat_config
 from ai.evaluator import Evaluator
+from ai.persistence import (
+    CHECKPOINT_PREFIX,
+    AtomicCheckpointer,
+    CheckpointError,
+    ConfigurationMismatchError,
+    TrainingPersistence,
+    load_metadata,
+    restore_training_state,
+)
 from ai.population_manager import PopulationManager
+
+_UNSET = object()
 
 
 @dataclass(frozen=True)
@@ -32,19 +43,35 @@ class TrainingResult:
     best_fitness: float | None
     best_episode: EpisodeResult | None
     interrupted: bool
+    checkpoint_dir: str | None = None
+    latest_checkpoint: str | None = None
 
 
 class TrainingReporter(neat.reporting.BaseReporter):
-    def __init__(self, evaluator: Evaluator, observer=None):
+    def __init__(
+        self,
+        evaluator: Evaluator,
+        observer=None,
+        *,
+        history=None,
+        best_genome: neat.DefaultGenome | None = None,
+        best_generation: int | None = None,
+        best_fitness: float | None = None,
+        best_episode: EpisodeResult | None = None,
+        persistence: TrainingPersistence | None = None,
+    ):
         self.evaluator = evaluator
         self.observer = observer
-        self.history: list[GenerationStats] = []
+        self.history: list[GenerationStats] = list(history or ())
         self.generation: int | None = None
-        self.best_genome: neat.DefaultGenome | None = None
-        self.best_genome_key: int | None = None
-        self.best_generation: int | None = None
-        self.best_fitness: float | None = None
-        self.best_episode: EpisodeResult | None = None
+        self.best_genome = best_genome
+        self.best_genome_key = (
+            best_genome.key if best_genome is not None else None
+        )
+        self.best_generation = best_generation
+        self.best_fitness = best_fitness
+        self.best_episode = best_episode
+        self.persistence = persistence
 
     def start_generation(self, generation: int) -> None:
         self.generation = generation
@@ -100,6 +127,14 @@ class TrainingReporter(neat.reporting.BaseReporter):
             self.best_genome_key = best_genome.key
             self.best_generation = int(self.generation)
             self.best_episode = results[best_genome.key].episode
+        if self.persistence is not None:
+            self.persistence.record_generation(
+                stats,
+                best_genome=self.best_genome,
+                best_generation=self.best_generation,
+                best_fitness=self.best_fitness,
+                best_episode=self.best_episode,
+            )
         if self.observer is not None:
             self.observer.generation_finished(stats)
 
@@ -111,13 +146,13 @@ class EvolutionTrainer:
         *,
         generations: int = 10,
         neat_seed: int | None = None,
-        env_seed: int = 0,
-        max_steps: int = 1000,
+        env_seed: int | object = _UNSET,
+        max_steps: int | object = _UNSET,
         observer=None,
+        checkpoint_dir: str | Path | None = None,
+        checkpoint_every: int | object = _UNSET,
+        resume: str | Path | None = None,
     ):
-        if config is None or isinstance(config, (str, Path)):
-            config = load_neat_config(config)
-        self.config = validate_neat_config(config)
         if isinstance(generations, bool) or not isinstance(generations, int):
             raise TypeError("generations must be an int")
         if generations <= 0:
@@ -126,23 +161,268 @@ class EvolutionTrainer:
             isinstance(neat_seed, bool) or not isinstance(neat_seed, int)
         ):
             raise TypeError("neat_seed must be an int or None")
-        if isinstance(env_seed, bool) or not isinstance(env_seed, int):
+        if env_seed is not _UNSET and (
+            isinstance(env_seed, bool) or not isinstance(env_seed, int)
+        ):
             raise TypeError("env_seed must be an int")
-        if isinstance(max_steps, bool) or not isinstance(max_steps, int):
-            raise TypeError("max_steps must be an int")
-        if max_steps <= 0:
-            raise ValueError("max_steps must be positive")
+        if max_steps is not _UNSET:
+            if isinstance(max_steps, bool) or not isinstance(max_steps, int):
+                raise TypeError("max_steps must be an int")
+            if max_steps <= 0:
+                raise ValueError("max_steps must be positive")
+        if checkpoint_every is not _UNSET:
+            if isinstance(checkpoint_every, bool) or not isinstance(
+                checkpoint_every, int
+            ):
+                raise TypeError("checkpoint_every must be an int")
+            if checkpoint_every <= 0:
+                raise ValueError("checkpoint_every must be positive")
+        if checkpoint_dir is not None and not isinstance(
+            checkpoint_dir, (str, Path)
+        ):
+            raise TypeError("checkpoint_dir must be a path or None")
+        if resume is not None and not isinstance(resume, (str, Path)):
+            raise TypeError("resume must be a path or None")
 
         self.generations = generations
-        self.manager = PopulationManager(self.config, seed=neat_seed)
+        if resume is None:
+            self._initialize_new(
+                config,
+                neat_seed=neat_seed,
+                env_seed=0 if env_seed is _UNSET else env_seed,
+                max_steps=1000 if max_steps is _UNSET else max_steps,
+                observer=observer,
+                checkpoint_dir=checkpoint_dir,
+                checkpoint_every=(
+                    1 if checkpoint_every is _UNSET else checkpoint_every
+                ),
+            )
+        else:
+            self._initialize_resume(
+                config,
+                resume=Path(resume),
+                neat_seed=neat_seed,
+                env_seed=env_seed,
+                max_steps=max_steps,
+                observer=observer,
+                checkpoint_dir=checkpoint_dir,
+                checkpoint_every=checkpoint_every,
+            )
+
+    def _configure_components(
+        self,
+        config: neat.Config,
+        *,
+        manager: PopulationManager,
+        env_seed: int,
+        max_steps: int,
+        observer,
+        history,
+        best_genome,
+        best_generation,
+        best_fitness,
+        best_episode,
+        persistence: TrainingPersistence | None,
+    ) -> None:
+        self.config = config
+        self.manager = manager
         self.evaluator = Evaluator(
             self.config,
             env_seed=env_seed,
             max_steps=max_steps,
             observer=observer,
         )
-        self.reporter = TrainingReporter(self.evaluator, observer=observer)
+        self.persistence = persistence
+        self._initial_history_count = len(history)
+        self.reporter = TrainingReporter(
+            self.evaluator,
+            observer=observer,
+            history=history,
+            best_genome=best_genome,
+            best_generation=best_generation,
+            best_fitness=best_fitness,
+            best_episode=best_episode,
+            persistence=persistence,
+        )
         self.manager.population.add_reporter(self.reporter)
+
+    def _attach_checkpointer(
+        self,
+        *,
+        checkpoint_every: int,
+        last_generation: int,
+        preserve_existing: bool,
+    ) -> None:
+        if self.persistence is None:
+            return
+        checkpointer = AtomicCheckpointer(
+            checkpoint_every,
+            filename_prefix=str(
+                self.persistence.directory / CHECKPOINT_PREFIX
+            ),
+            preserve_existing=preserve_existing,
+            last_generation=last_generation,
+            on_checkpoint=self.persistence.note_checkpoint,
+        )
+        self.manager.population.add_reporter(checkpointer)
+
+    def _initialize_new(
+        self,
+        config,
+        *,
+        neat_seed: int | None,
+        env_seed: int,
+        max_steps: int,
+        observer,
+        checkpoint_dir: str | Path | None,
+        checkpoint_every: int,
+    ) -> None:
+        if config is None or isinstance(config, (str, Path)):
+            config = load_neat_config(config)
+        config = validate_neat_config(config)
+        persistence = (
+            TrainingPersistence(
+                checkpoint_dir,
+                config=config,
+                seed=neat_seed,
+                env_seed=env_seed,
+                max_steps=max_steps,
+                checkpoint_every=checkpoint_every,
+            )
+            if checkpoint_dir is not None
+            else None
+        )
+        manager = PopulationManager(config, seed=neat_seed)
+        self._configure_components(
+            config,
+            manager=manager,
+            env_seed=env_seed,
+            max_steps=max_steps,
+            observer=observer,
+            history=(),
+            best_genome=None,
+            best_generation=None,
+            best_fitness=None,
+            best_episode=None,
+            persistence=persistence,
+        )
+        self._attach_checkpointer(
+            checkpoint_every=checkpoint_every,
+            last_generation=0,
+            preserve_existing=False,
+        )
+
+    def _initialize_resume(
+        self,
+        config,
+        *,
+        resume: Path,
+        neat_seed: int | None,
+        env_seed: int | object,
+        max_steps: int | object,
+        observer,
+        checkpoint_dir: str | Path | None,
+        checkpoint_every: int | object,
+    ) -> None:
+        if not resume.is_file():
+            raise CheckpointError(f"checkpoint file not found: {resume}")
+        metadata = load_metadata(resume.parent)
+
+        current_config = None
+        if config is not None:
+            if isinstance(config, (str, Path)):
+                current_config = load_neat_config(config)
+            else:
+                current_config = validate_neat_config(config)
+
+        if neat_seed is not None and neat_seed != metadata["seed"]:
+            raise ConfigurationMismatchError(
+                f"training seed {neat_seed} does not match checkpoint seed "
+                f"{metadata['seed']}"
+            )
+        effective_seed = metadata["seed"] if neat_seed is None else neat_seed
+
+        if env_seed is _UNSET:
+            effective_env_seed = metadata["env_seed"]
+        else:
+            if env_seed != metadata["env_seed"]:
+                raise ConfigurationMismatchError(
+                    f"environment seed {env_seed} does not match checkpoint "
+                    f"env_seed {metadata['env_seed']}"
+                )
+            effective_env_seed = env_seed
+
+        if max_steps is _UNSET:
+            effective_max_steps = metadata["max_steps"]
+        else:
+            if max_steps != metadata["max_steps"]:
+                raise ConfigurationMismatchError(
+                    f"max_steps {max_steps} does not match checkpoint "
+                    f"max_steps {metadata['max_steps']}"
+                )
+            effective_max_steps = max_steps
+
+        effective_checkpoint_every = (
+            metadata["checkpoint_every"]
+            if checkpoint_every is _UNSET
+            else checkpoint_every
+        )
+
+        if checkpoint_dir is None:
+            directory = resume.parent
+        else:
+            directory = Path(checkpoint_dir)
+            if directory.resolve() != resume.parent.resolve():
+                raise ValueError(
+                    f"checkpoint directory {directory} does not match resume "
+                    f"checkpoint directory {resume.parent}"
+                )
+
+        state = restore_training_state(
+            resume,
+            metadata=metadata,
+            current_config=current_config,
+        )
+        persistence = TrainingPersistence(
+            directory,
+            config=state.config,
+            seed=effective_seed,
+            env_seed=effective_env_seed,
+            max_steps=effective_max_steps,
+            checkpoint_every=effective_checkpoint_every,
+            history=state.history,
+            best_history=state.best_history,
+            current_generation=state.generation,
+            latest_checkpoint=state.latest_checkpoint,
+            checkpoint_created_at=state.checkpoint_created_at,
+        )
+        persistence.sync_latest_best()
+        persistence.write_metadata()
+        state.population.best_genome = state.best_genome
+
+        manager = PopulationManager(
+            state.config,
+            seed=effective_seed,
+            population=state.population,
+        )
+        self._configure_components(
+            state.config,
+            manager=manager,
+            env_seed=effective_env_seed,
+            max_steps=effective_max_steps,
+            observer=observer,
+            history=state.history,
+            best_genome=state.best_genome,
+            best_generation=state.best_generation,
+            best_fitness=state.best_fitness,
+            best_episode=state.best_episode,
+            persistence=persistence,
+        )
+        self._attach_checkpointer(
+            checkpoint_every=effective_checkpoint_every,
+            last_generation=state.generation,
+            preserve_existing=True,
+        )
 
     def _evaluate_genomes(self, genomes, config) -> None:
         self.evaluator.evaluate_population(genomes)
@@ -158,6 +438,22 @@ class EvolutionTrainer:
 
         return self._result(interrupted=False, returned_best=returned_best)
 
+    def _checkpoint_fields(self) -> dict[str, str | None]:
+        if self.persistence is None:
+            return {
+                "checkpoint_dir": None,
+                "latest_checkpoint": None,
+            }
+        latest = self.persistence.latest_checkpoint
+        return {
+            "checkpoint_dir": str(self.persistence.directory),
+            "latest_checkpoint": (
+                str(self.persistence.directory / latest)
+                if latest is not None
+                else None
+            ),
+        }
+
     def _result(
         self,
         *,
@@ -165,15 +461,20 @@ class EvolutionTrainer:
         returned_best: neat.DefaultGenome | None = None,
     ) -> TrainingResult:
         stats = tuple(self.reporter.history)
+        generations_run = max(
+            0, len(stats) - self._initial_history_count
+        )
+        checkpoint_fields = self._checkpoint_fields()
         if interrupted or returned_best is None:
             return TrainingResult(
-                generations_run=len(stats),
+                generations_run=generations_run,
                 stats=stats,
                 best_genome=self.reporter.best_genome,
                 best_generation=self.reporter.best_generation,
                 best_fitness=self.reporter.best_fitness,
                 best_episode=self.reporter.best_episode,
                 interrupted=True,
+                **checkpoint_fields,
             )
 
         best_episode = (
@@ -182,7 +483,7 @@ class EvolutionTrainer:
             else None
         )
         return TrainingResult(
-            generations_run=len(stats),
+            generations_run=generations_run,
             stats=stats,
             best_genome=returned_best,
             best_generation=self.reporter.best_generation,
@@ -193,4 +494,5 @@ class EvolutionTrainer:
             ),
             best_episode=best_episode,
             interrupted=False,
+            **checkpoint_fields,
         )

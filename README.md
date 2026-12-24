@@ -4,10 +4,11 @@ A small retro 16-bit style 2D platformer environment written in Python with
 Pygame, inspired by classic Super Mario World games and built as the foundation
 for a future NEAT (NeuroEvolution of Augmenting Topologies) experiment.
 
-**NEAT training supports headless and live visual modes.** Milestone 2.4 adds
-a live training window with episode/generation statistics and a history graph,
-plus visual playback of the best genome found in memory. Checkpoints, training
-dashboards, distributed training, and SNES emulation are not implemented yet.
+**NEAT training supports headless and live visual modes.** Milestone 2.5 adds
+versioned population checkpoints, durable training metadata/history, independent
+best-genome snapshots, deterministic resume, and saved-best visual playback.
+Training dashboards, distributed training, and SNES emulation are not
+implemented yet.
 
 ## Screenshots
 
@@ -42,12 +43,13 @@ All visuals and audio are original assets generated procedurally by scripts in
 
 ![Best agent playback](docs/screenshots/best_agent.png)
 
-## Current Status — Milestone 2.4
+## Current Status — Milestone 2.5
 
 Stage 1 (core simulation), Stage 1.5 (retro polish and gameplay expansion),
 Milestone 2.1 (observation and action interfaces), Milestone 2.2
-(NEAT-Python integration), Milestone 2.3 (fitness and evolution), and
-Milestone 2.4 (visual training and live agent viewer) are complete:
+(NEAT-Python integration), Milestone 2.3 (fitness and evolution),
+Milestone 2.4 (visual training and live agent viewer), and Milestone 2.5
+(training persistence and resume) are complete:
 
 - Original pixel art player sprites with idle, walk, run, jump, fall, hurt,
   death, and victory animations; small, big, and fire forms.
@@ -76,8 +78,13 @@ Milestone 2.4 (visual training and live agent viewer) are complete:
   headless training CLI with reproducibility controls.
 - Optional live visual training viewer showing the actual NEAT-controlled
   Mario episode, episode/generation panels, and best/mean/progress history
-  graph, plus visual playback of the in-memory best genome.
-- 197 automated tests that run with dummy SDL drivers when rendering is
+  graph, plus visual playback of the best genome.
+- Official NEAT-Python population checkpoints at configurable generation
+  intervals, atomic JSON metadata and generation history, independently saved
+  best-genome snapshots, deterministic `--resume` with additional-generation
+  support, clear compatibility errors, and saved-best playback via
+  `--play-best` or `--show-best`.
+- 226 automated tests that run with dummy SDL drivers when rendering is
   exercised; ordinary headless tests never open a window or initialize Pygame.
 
 ## Technologies
@@ -264,7 +271,8 @@ super-mario-world-neat/
 │   │   ├── fitness.py         # Deterministic progress-oriented fitness
 │   │   ├── neat_agent.py      # Observations -> network -> ActionController -> Action
 │   │   ├── network_factory.py # Official FeedForwardNetwork construction
-│   │   ├── population_manager.py # Initial population, genomes, and networks
+│   │   ├── persistence.py     # Checkpoints, metadata, history, best genomes
+│   │   ├── population_manager.py # Initial/restored population, genomes, networks
 │   │   ├── train.py           # Headless/visual training CLI entry point
 │   │   └── visualizer/        # Optional Pygame viewer (not imported headless)
 │   │       ├── window.py      # Shared window, controls, speed, and cleanup
@@ -290,7 +298,7 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 197 automated tests
+├── tests/                     # 226 automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
 │   ├── generate_art.py        # Original pixel art generator
@@ -420,12 +428,13 @@ speciation, population initialization, and network construction directly, while
 the game keeps its own deterministic observation and action interfaces. NEAT is
 a good fit for this platformer experiment: it can start with small networks and
 gradually grow topology, and population diversity is maintained through
-speciation. Milestones 2.2 through 2.4 integrate NEAT-Python 2.0.0 from initial
+speciation. Milestones 2.2 through 2.5 integrate NEAT-Python 2.0.0 from initial
 population creation through deterministic episode evaluation, fitness
 assignment, multi-generation evolution using the official `Population.run()`
-API, and optional live visual training and best-agent playback. Checkpoints,
-training dashboards, distributed training, and SNES emulation are not part of
-this milestone.
+API, optional live visual training and best-agent playback, and official
+checkpoint persistence/resume with durable JSON metadata and best-genome
+snapshots. Training dashboards, distributed training, and SNES emulation are
+not part of this milestone.
 
 ### Installing and verifying NEAT-Python
 
@@ -677,20 +686,146 @@ PYTHONPATH=src python -m ai.train \
   --max-steps 200
 ```
 
-- `--config` defaults to `config/neat.ini`.
-- `--generations` (positive int) defaults to `10`.
-- `--seed` overrides the NEAT seed; when omitted, the `[NEAT] seed` from the
-  config is used.
-- `--env-seed` (int, default `0`) is the fixed episode seed shared by all
-  genomes.
-- `--max-steps` (positive int) defaults to `1000`.
+- `--config` defaults to `config/neat.ini` for new training; when resuming and
+  omitted, the saved checkpoint configuration is used.
+- `--generations` (positive int) defaults to `10`. With `--resume`, it is the
+  number of **additional** generations to execute after the restored
+  generation.
+- `--seed` overrides the NEAT seed; when omitted, new training uses the
+  `[NEAT] seed` from the config and resume inherits the saved seed.
+- `--env-seed` (int) defaults to `0` for new training and inherits the saved
+  value on resume.
+- `--max-steps` (positive int) defaults to `1000` and inherits the saved value
+  on resume.
+- `--checkpoint-dir` defaults to `checkpoints` for new training and the
+  resumed checkpoint's directory on resume (an explicit different directory is
+  rejected).
+- `--checkpoint-every` (positive int) defaults to `1` generation and inherits
+  the saved interval on resume unless explicitly changed.
+- `--resume` takes a `neat-checkpoint-N` file and restores generation `N`.
+- `--play-best` takes a checkpoint directory and plays its saved best genome
+  visually without running training.
 
 The command is headless by default, prints each generation line, then prints a
 `Best genome:` line with id, fitness, generation, stage, progress, completed,
 died, timesteps, and signed distance. It returns exit code `0` on normal
-completion, `130` when interrupted, and `2` for invalid arguments or invalid or
-missing NEAT configuration. Full graphical rendering is not used unless
-`--visual` or `--show-best` is requested.
+completion, `130` when interrupted, and `2` for invalid arguments, missing or
+invalid configuration, incompatible resume settings, or corrupt checkpoints.
+Full graphical rendering is not used unless `--visual`, `--show-best`, or
+`--play-best` is requested, and headless runs never import Pygame.
+
+### Checkpoints, metadata, and saved best genomes
+
+New CLI training persists its session under `--checkpoint-dir` (default
+`checkpoints`). Population checkpoints use the official
+`neat-python==2.0.0` `Checkpointer` tuple format: `(generation, config,
+population, species_set, random.getstate())`. The file suffix `N` always means
+the **next generation to evaluate**, so `neat-checkpoint-10` contains the
+restored population, genomes, species membership, innovation tracker, and
+random state ready for generation `10`. Checkpoints are written atomically and
+can be configured every N completed generations with `--checkpoint-every`.
+
+```text
+checkpoints/experiment-01/
+├── neat-checkpoint-10            # Official population checkpoint (trusted pickle)
+├── neat-checkpoint-20
+├── training.json                 # Human-readable metadata and full history
+├── best_genome.pkl               # Latest best genome snapshot (trusted pickle)
+└── best-genome-g3-k42.pkl        # Immutable best snapshot for each improvement
+```
+
+`training.json` is rewritten atomically after each completed generation and
+contains `format_version`, `project`, the canonical NEAT config fingerprint,
+training `seed`, `env_seed`, `max_steps`, `checkpoint_every`,
+`current_generation`, full `history` of `GenerationStats` (best/mean/min
+fitness, species count, evaluated genomes, best progress, completed count),
+`best_genome` (`key`, `fitness`, `generation`, snapshot file, episode),
+`best_history` for every strict improvement, `latest_checkpoint`,
+`checkpoint_created_at`, and `updated_at`.
+
+The best genome is persisted independently of population checkpoints. It is
+updated only when a generation finds a strictly higher fitness, keeps the
+previous best when later generations are worse, and is written atomically both
+as `best-genome-g{generation}-k{key}.pkl` and `best_genome.pkl`. The fitness
+formula is unchanged. Saved best genomes can be loaded directly for playback
+with the existing `BestAgentViewer`:
+
+```python
+from ai.config_loader import load_neat_config
+from ai.persistence import load_best_genome
+from ai.visualizer.best_agent_viewer import BestAgentViewer
+
+genome = load_best_genome("checkpoints/experiment-01")
+viewer = BestAgentViewer(load_neat_config("config/neat.ini"))
+try:
+    result = viewer.play(genome, seed=7, max_steps=1000)
+finally:
+    viewer.close()
+```
+
+Or use the CLI after training or resuming:
+
+```bash
+PYTHONPATH=src python -m ai.train \
+  --config config/neat.ini --play-best checkpoints/experiment-01 --best-seed 7
+
+PYTHONPATH=src python -m ai.train \
+  --resume checkpoints/experiment-01/neat-checkpoint-10 --generations 5 \
+  --show-best --best-seed 7
+```
+
+`--play-best` and `--show-best` play the saved/restored best genome through
+`BestAgentViewer`; `--play-best` defaults its playback seed and `max_steps` to
+the saved metadata unless overridden.
+
+### Resuming training
+
+```bash
+PYTHONPATH=src python -m ai.train \
+  --generations 50 --seed 42 --env-seed 7 --max-steps 1000
+
+PYTHONPATH=src python -m ai.train \
+  --generations 50 --checkpoint-dir checkpoints/experiment-01
+
+PYTHONPATH=src python -m ai.train \
+  --resume checkpoints/experiment-01/neat-checkpoint-10 --generations 50
+
+PYTHONPATH=src python -m ai.train \
+  --resume checkpoints/experiment-01/neat-checkpoint-10 --generations 20 --visual
+```
+
+Resume restores the population, genomes, species, generation, innovation
+tracker, and saved random state, then continues at the checkpoint's saved
+generation. For example, resuming `neat-checkpoint-10` with `--generations 50`
+evaluates generations `10` through `59`. Restored history and best-genome
+records are extended without duplicate generation entries, and an
+uninterrupted run with the same config, seeds, steps, and checkpoint directory
+produces the same history as an interrupted run followed by the equivalent
+resume.
+
+When resuming without explicitly overriding them, `--config`, `--seed`,
+`--env-seed`, `--max-steps`, and `--checkpoint-every` come from the saved
+checkpoint/metadata. Explicitly supplying a different `--config` (by canonical
+file fingerprint), NEAT seed, environment seed, or `max_steps` fails with exit
+code `2` and explains the mismatch (including a config diff); training never
+silently starts fresh or silently changes training settings. Missing, invalid,
+or corrupt metadata/checkpoints/best-genome artifacts also fail clearly with
+exit code `2`. Old checkpoint files are not overwritten when resuming; when
+resuming from an older checkpoint within a directory, metadata is trimmed to
+that generation and newly executed generations advance from it.
+
+On `SIGINT`/visual interruption, only completed generations are recorded and
+saved. Incomplete generation evaluation is not claimed as saved, previously
+valid checkpoint files remain untouched by atomic replacement, and the CLI
+prints the checkpoint directory and latest available checkpoint path before
+returning exit code `130`.
+
+Limitations: checkpoints require the same pinned `neat-python==2.0.0`,
+compatible 14-input/4-output NEAT config, and generation-boundary recovery;
+training is single-process with no concurrent writer locking. Pickle files
+(`neat-checkpoint-*`, `*.pkl`) are trusted local artifacts and must only be
+loaded from sources you trust; metadata JSON is readable but does not make
+pickle loading safe for untrusted files.
 
 ### Visual training and live agent viewer
 
@@ -705,7 +840,7 @@ Pygame or the visualizer modules.
 | --- | --- |
 | Headless (default) | No window, no Pygame import, fastest evaluation. |
 | Visual training | `--visual` opens the game window and draws the agent being evaluated. |
-| Best-agent playback | `--show-best` replays the in-memory best genome after training. |
+| Best-agent playback | `--show-best` replays the in-memory/restored best genome; `--play-best` loads a saved best genome from disk. |
 
 #### Visual training commands
 
@@ -739,10 +874,11 @@ PYTHONPATH=src python -m ai.train \
 - `--render-every` (positive int, default `1`) renders one out of every N
   evaluated genomes, starting with the first agent. Other agents are still
   evaluated normally and update generation statistics.
-- `--show-best` opens a fresh window after training and plays the best genome
-  recovered from memory; no checkpoint is written or read.
-- `--best-seed` (int, default `--env-seed`) chooses the new environment seed
-  for best-agent playback.
+- `--show-best` opens a fresh window after training and plays the training
+  best genome (loaded from the checkpoint when resuming). `--play-best
+  DIRECTORY` loads the saved best genome from disk without running training.
+- `--best-seed` (int) chooses the new environment seed for best-agent playback;
+  when omitted it uses `--env-seed` or the saved/effective environment seed.
 
 #### Window controls
 
@@ -777,13 +913,15 @@ stage progress). The right side shows:
 
 #### Best-agent visual playback
 
-`--show-best` uses the `best_genome` returned in memory by the NEAT run,
-creates a new network and a fresh environment with the configurable playback
-seed, and shows the agent playing until death, stage completion, or
-`max_steps`. The final frame/panel and console print the final episode result
-(state, stage, progress, completed, died, timesteps, distance). Playback
-supports the same `ESC`, `SPACE`, `+`, and `-` controls. It does not implement
-checkpoint persistence, resuming training, or stage auto-advance.
+`--show-best` uses the best genome returned by the NEAT run (or restored from
+a resumed checkpoint), creates a new network and a fresh environment with the
+configurable playback seed, and shows the agent playing until death, stage
+completion, or `max_steps`. `--play-best` loads the saved best genome and
+avoids training altogether. The final frame/panel and console print the final
+episode result (state, stage, progress, completed, died, timesteps, distance).
+Playback supports the same `ESC`, `SPACE`, `+`, and `-` controls. It does not
+implement stage auto-advance. Checkpoint persistence and resuming are
+documented in the preceding sections.
 
 ### Reproducibility and limitations
 
@@ -800,18 +938,20 @@ checkpoint persistence, resuming training, or stage auto-advance.
 - Reproducibility requires the same pinned NEAT-Python version, configuration
   file, NEAT seed, environment seed, `max_steps`, and generation count. Tests
   verify identical initial populations for equal NEAT seeds, repeatable
-  episodes for equal environment seeds, and identical generation stats and best
-  genome over repeated short training runs. NEAT uses process-global randomness,
-  so the same seed must be used while avoiding unrelated `random` calls during
-  a run. Separate seeded RNG streams are not implemented.
+  episodes for equal environment seeds, identical generation stats and best
+  genome over repeated short training runs, and equality between an
+  uninterrupted run and an interrupted-plus-resumed run. NEAT uses
+  process-global randomness; checkpoint restoration preserves the saved random
+  state and compatibility checks reject mismatched training settings. Separate
+  seeded RNG streams are not implemented.
 - Visual mode is a non-intrusive observer over the same evaluator/evolution
   path and uses the same seeds and environment; only wall-clock pacing and
   drawing differ. Tests compare visual and headless training outputs under
-  identical settings.
-- Training is sequential and in-process. **Not implemented yet:** checkpoints or
-  resume, training dashboards, parallel/distributed evaluation, multi-stage
-  automatic training, intermediate validation against unseen seeds, and SNES
-  emulator integration.
+  identical settings, including resuming from checkpoints.
+- Training remains sequential and in-process (one writer per checkpoint
+  directory). **Not implemented yet:** training dashboards,
+  parallel/distributed evaluation, multi-stage automatic training, intermediate
+  validation against unseen seeds, and SNES emulator integration.
 
 ## Headless Execution
 
@@ -838,9 +978,10 @@ optimizations are applied; behavior stays consistent with rendered play.
 
 Fitness evaluation, evolutionary training, and the default training CLI remain
 headless; the optional visual viewer is documented in the NEAT Integration
-section and is never imported in headless mode. Not implemented yet:
-checkpoints/resume, training dashboards, distributed training, or emulator
-integration.
+section and is never imported in headless mode. Persistence, checkpoint/
+resume, and saved-best loading are available through the CLI and
+`ai.persistence`. Not implemented yet: training dashboards, distributed
+training, or emulator integration.
 
 ## Running Tests
 
@@ -874,8 +1015,13 @@ fairness, multi-generation evolution and reporter statistics, best-genome
 metadata association, training reproducibility, graceful interruption, CLI
 argument/config validation, headless training output, visualizer window/
 controls/cleanup, episode and generation panel updates, history graph updates,
-best-agent playback, visual/headless result equivalence, and headless runs
-never importing Pygame.
+best-agent playback, visual/headless result equivalence, headless runs never
+importing Pygame, population checkpoint creation/intervals/restoration,
+species/membership/random-state recovery, atomic checkpoint and metadata
+writes, corrupt/missing artifact handling, best-genome persistence and
+playback loading, history preservation without duplicates, compatibility
+rejection, additional-generation resume semantics, real `SIGINT`
+interrupt/resume recovery, and visual resume cleanup.
 
 Regenerate assets or screenshots when desired:
 
@@ -924,10 +1070,15 @@ Integration configuration.
    the existing renderer, episode/generation panels, fitness/progress history
    graph, window controls, visual/headless equivalence tests, and in-memory
    best-genome visual playback.
-7. **Stage 3:** evolve additional mechanics and level complexity for training.
-8. **Stage 4:** move the environment closer to the original game.
-9. **Stage 5:** integrate a SNES emulator for memory reading and control.
+7. **Milestone 2.5 (complete):** official NEAT population checkpointing,
+   configurable intervals/directories, atomic JSON metadata and generation
+   history, independent best-genome snapshots and `--play-best` playback,
+   deterministic `--resume` with compatibility validation and additional
+   generations, interruption recovery, and tests/documentation.
+8. **Stage 3:** evolve additional mechanics and level complexity for training.
+9. **Stage 4:** move the environment closer to the original game.
+10. **Stage 5:** integrate a SNES emulator for memory reading and control.
 
-Checkpoints/resume, training dashboards, distributed training, multi-stage
-automatic training, and SNES emulation remain intentionally out of scope for the
-current milestone.
+Training dashboards, distributed/parallel training, multi-stage automatic
+training, and SNES emulation remain intentionally out of scope for the current
+milestone.
