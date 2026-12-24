@@ -4,10 +4,12 @@ A small retro 16-bit style 2D platformer environment written in Python with
 Pygame, inspired by classic Super Mario World games and built as the foundation
 for a future NEAT (NeuroEvolution of Augmenting Topologies) experiment.
 
-**NEAT training supports headless and live visual modes.** Milestones 2.5 and
-2.6 add versioned population checkpoints, durable history, deterministic resume,
-saved-best playback, deterministic generation/species analytics, managed
-experiments with comparison, and a paged optional visual analytics dashboard.
+**NEAT training supports headless and live visual modes.** Milestones 2.5–2.6
+add versioned checkpoints, durable history, deterministic resume, saved-best
+playback, generation/species analytics, managed experiments with comparison,
+and a paged optional visual dashboard. Milestone 2.7 Phase 1 adds opt-in
+deterministic episode behavior events, movement/jump/obstacle/enemy metrics,
+explainable behavior pattern heuristics, and atomic behavior artifacts.
 Distributed training, a web frontend, and SNES emulation are not implemented.
 
 ## Screenshots
@@ -43,14 +45,15 @@ All visuals and audio are original assets generated procedurally by scripts in
 
 ![Best agent playback](docs/screenshots/best_agent.png)
 
-## Current Status — Milestone 2.6
+## Current Status — Milestone 2.7 Phase 1
 
 Stage 1 (core simulation), Stage 1.5 (retro polish and gameplay expansion),
 Milestone 2.1 (observation and action interfaces), Milestone 2.2
 (NEAT-Python integration), Milestone 2.3 (fitness and evolution),
 Milestone 2.4 (visual training and live agent viewer), Milestone 2.5
-(training persistence and resume), and Milestone 2.6 (training analytics and
-experiment management) are complete:
+(training persistence and resume), Milestone 2.6 (training analytics and
+experiment management), and Milestone 2.7 Phase 1 (agent behavior collection
+and analysis foundation) are complete:
 
 - Original pixel art player sprites with idle, walk, run, jump, fall, hurt,
   death, and victory animations; small, big, and fire forms.
@@ -94,7 +97,14 @@ experiment management) are complete:
   mismatch warnings, and JSON/CSV comparison export.
 - Optional paged visual analytics dashboard (Overview, Fitness, Species,
   Diversity, Experiments) over only the metrics actually collected.
-- 263 automated tests that run with dummy SDL drivers when rendering is
+- Opt-in deterministic episode behavior collection: movement snapshots, jump
+  start/release/landing, obstacle/gap encounters with outcomes, enemy encounters
+  with confirmed interactions, and episode termination events; movement, jump,
+  obstacle, and enemy metrics; explainable `IDLE`, `BACKTRACKING`,
+  `REPETITIVE_JUMPING`, `UNNECESSARY_JUMPING`, and `PROGRESSIVE_MOVEMENT`
+  heuristic patterns; versioned summaries in `training.json` and atomic
+  per-episode JSON timeline artifacts under `behavior/`.
+- 289 automated tests that run with dummy SDL drivers when rendering is
   exercised; ordinary headless tests never open a window or initialize Pygame.
 
 ## Technologies
@@ -280,6 +290,11 @@ super-mario-world-neat/
 │   │   ├── evolution.py       # Population.run() loop, reporter, results
 │   │   ├── fitness.py         # Deterministic progress-oriented fitness
 │   │   ├── analytics.py       # Generation, species, diversity, stagnation metrics
+│   │   ├── behavior/          # Optional deterministic behavior events and analysis
+│   │   │   ├── __init__.py    # Public behavior API exports
+│   │   │   ├── models.py      # Thresholds, events, metrics, patterns, JSON schema
+│   │   │   ├── collector.py   # Public-state episode event collector
+│   │   │   └── analysis.py    # Metrics, serialization, pattern heuristics
 │   │   ├── experiments.py     # Experiment IDs, lifecycle, listing, comparison
 │   │   ├── neat_agent.py      # Observations -> network -> ActionController -> Action
 │   │   ├── network_factory.py # Official FeedForwardNetwork construction
@@ -310,7 +325,7 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 263 automated tests
+├── tests/                     # 289 automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
 │   ├── generate_art.py        # Original pixel art generator
@@ -725,6 +740,8 @@ PYTHONPATH=src python -m ai.train \
 - `--list-experiments` lists stored experiments and exits; `--compare-experiments
   ID_OR_NAME ...` compares two or more experiments, optionally exporting with
   `--comparison-output PATH` (`.json` or `.csv`).
+- `--collect-behavior` enables deterministic episode behavior collection and
+  artifact persistence; it is disabled by default.
 
 The command is headless by default, prints each generation line, then prints a
 `Best genome:` line with id, fitness, generation, stage, progress, completed,
@@ -866,6 +883,163 @@ or max steps as not directly equivalent and flag incomplete experiments.
 listing and comparison never import Pygame. Optionally use `--experiments-dir`
 to choose a different base directory; `--checkpoint-dir` also acts as the base
 for listing/comparison when provided without training.
+
+### Agent behavior analysis (Milestone 2.7 Phase 1)
+
+Behavior analysis is opt-in and purely observational. It does not change agent
+actions, environment physics, fitness, selection, crossover, mutation, NEAT
+random state, or checkpoint/resume determinism, and it never imports Pygame.
+Collection defaults to **disabled**, so normal headless training keeps its
+existing allocations, outputs, metadata semantics, and results. Enable it with
+`--collect-behavior` or programmatically:
+
+```python
+from ai.agent_runner import AgentRunner
+
+runner = AgentRunner("config/neat.ini", max_steps=1000, collect_behavior=True)
+result = runner.run_genome(genome, seed=7)
+if result.behavior is not None:
+    print(result.behavior.movement, result.behavior.patterns)
+```
+
+`AgentRunner(..., collect_behavior=True, behavior_thresholds=...)`,
+`Evaluator(..., collect_behavior=True)`, and
+`EvolutionTrainer(..., collect_behavior=True, behavior_thresholds=...)` accept
+the same opt-in. `EpisodeResult.behavior` is `None` when disabled and an
+`EpisodeBehavior` when enabled; its original seven fields are unchanged.
+
+#### Collected events
+
+Events are immutable step-indexed records sorted deterministically by
+simulation step and event category (no wall-clock timestamps). Collection reads
+only public environment state, player/enemy/level attributes, emitted
+environment events, and action jump/run flags without mutating them.
+
+- **Movement** (`movement`): every simulation step records step, player `x`/`y`,
+  horizontal/vertical velocity `vx`/`vy`, direction (`left`, `right`, `idle`
+  using the configured deadzone), grounded state, and running state (speed
+  above `walk_max_speed` when physics config is available).
+- **Jump** (`jump_start`, `jump_release`, `jump_landing`): jumps are linked by
+  jump id. Start records step/position; input release records step, duration,
+  displacement and position; landing records duration, end position, and
+  horizontal displacement. Release is detected from action reset transitions
+  when actions are available. Unlanded jumps remain starts without landings.
+- **Obstacle/gap encounter** (`obstacle_encounter`): level `obstacles`
+  (kind preserved, e.g. `pipe`/`obstacle`) and holes (`kind="gap"`) are
+  encountered when ahead within the configured horizontal distance. Each event
+  records encounter step/position/distance and a final outcome: `passed`
+  (player moved fully past), `collided` (body contact with obstacle or falling
+  into gap), or `unresolved` at episode end. Resolution step/position is kept
+  when resolved.
+- **Enemy encounter** (`enemy_encounter`): alive enemies ahead within the
+  configured horizontal encounter distance record enemy id/kind, horizontal gap
+  distance, relative center vertical position, and final outcome. `stomp`
+  (environment `stomp` event during player/enemy overlap), `damage`
+  (environment `hurt`/`death` during overlap), `no_collision` (passed without
+  collision), `other_interaction` (environment confirmed interaction without
+  player-enemy proximity), or `unresolved`. A boolean `collision` and optional
+  interaction event (`stomp`/`hurt`/`death`) are retained. Defeat is not
+  inferred without an environment event.
+- **Episode** (`episode_death`, `episode_completion`, `episode_termination`):
+  death and completion are recorded on state transitions; termination records
+  final step/position and reason (`death`, `completion`, `max_steps`, or
+  `terminated`).
+
+#### Derived metrics
+
+All metrics are deterministic functions of the recorded events and episode
+context. Unavailable values are `None`; zero is used only for genuine zero
+counts/measurements. Empty and incomplete episodes are valid.
+
+- **Movement:** sample count, total horizontal displacement (`end_x - start_x`),
+  total horizontal distance traveled (sum of absolute step-to-step `x` changes),
+  average sampled horizontal velocity, maximum absolute horizontal velocity,
+  time moving (`|vx| > deadzone`), time idle (`<= deadzone`), time moving
+  backward (subset with negative velocity/direction), grounded/running steps,
+  and movement efficiency (`net displacement / path distance` when path
+  distance > 0, otherwise `None`; signed, so backtracking is negative).
+- **Jumps:** jumps, landed/unlanded counts, jump releases, average/maximum
+  landed jump duration, average horizontal displacement per landed jump,
+  jumps ending in death versus non-death episode termination, and jump
+  frequency (`jumps / timesteps`, `None` for zero timesteps). Unavailable
+  averages/maxima stay `None`.
+- **Obstacles:** encounters, passed, collisions, unresolved, pass/collision
+  rates only when encounters > 0 (else `None`), and min/average/max encounter
+  distance. Passing a gap/obstacle is not itself labeled a successful intended
+  maneuver.
+- **Enemies:** encounters, confirmed collisions, minimum/average encounter
+  distance, stomps, damage collisions, no-collision passes, other confirmed
+  interactions, unresolved count, and `confirmed_avoidances`. The runtime has
+  no explicit dodge/avoidance event, so `confirmed_avoidances` is always `None`
+  rather than inferring intent from passing an enemy.
+
+#### Behavioral pattern heuristics and thresholds
+
+Patterns are observable classifications, not claims about network intention.
+Each `BehaviorPattern` contains the uppercase identifier, relevant step
+interval (`start_step`/`end_step`), supporting metrics, and a concise
+explanation. Defaults live in `BehaviorThresholds` and can be overridden with
+a dataclass or mapping (never scattered constants):
+
+| Pattern | Detection heuristic | Default thresholds |
+| --- | --- | --- |
+| `IDLE` | Longest idle run meets minimum and total idle fraction meets minimum. | `idle_velocity_threshold=0.01`, `idle_min_steps=30`, `idle_min_fraction=0.5` |
+| `BACKTRACKING` | Enough backward samples and fraction, with net displacement at or below threshold. | `backtracking_min_backward_steps=10`, `backtracking_min_backward_fraction=0.25`, `backtracking_max_net_displacement=0.0` |
+| `REPETITIVE_JUMPING` | At least N jump starts occur within a sliding step window. | `repetitive_jump_min_jumps=4`, `repetitive_jump_window_steps=100` |
+| `UNNECESSARY_JUMPING` | Landed jumps with horizontal displacement at/below limit, with no obstacle/enemy encounter interval within a context margin. | `unnecessary_jump_min_jumps=3`, `unnecessary_jump_max_horizontal_displacement=8.0`, `unnecessary_jump_context_steps=30` |
+| `PROGRESSIVE_MOVEMENT` | Enough samples, net displacement threshold, and forward-sample fraction threshold. | `progressive_min_steps=20`, `progressive_min_displacement=50.0`, `progressive_min_forward_fraction=0.5` |
+
+Collection encounter distances default to `obstacle_encounter_distance=80.0`
+and `enemy_encounter_distance=64.0` pixels. Heuristics can flag normal
+exploration or required jumps; they are descriptive observations only and do
+not modify NEAT or fitness.
+
+#### Behavior persistence format and compatibility
+
+When collection is enabled and checkpoint persistence is active:
+
+```text
+checkpoints/behavior-run/
+├── training.json                    # Additive behavior summaries + legacy fields
+├── experiment.json                  # Optional behavior summary link
+├── neat-checkpoint-1
+└── behavior/
+    ├── episode-g0-k1.json           # Full raw event timeline for one episode
+    └── episode-g0-k2.json
+```
+
+`training.json` adds `behavior_schema_version` (`0` when no behavior data,
+`1` when present), `behavior_artifacts` (`null` or `"behavior"`), and
+`behavior_history`. Each generation entry contains sorted per-episode records:
+`genome_key`, safe relative `artifact` path, and a summary containing episode
+context, movement/jump/obstacle/enemy metrics, and patterns — **no raw events**.
+Full timelines (all events plus summary) are written as pretty-printed
+JSON-compatible data to `behavior/episode-g{generation}-k{genome_key}.json`
+using atomic temp-file/`fsync`/replace writes. Raw artifacts use only JSON
+primitives (no pickled objects). If collection is disabled, no `behavior/`
+directory or artifacts are created.
+
+Experiment metadata additively records `behavior_schema_version` and a
+`behavior` summary (latest generation, episodes analyzed, aggregate pattern
+counts, artifact directory, and reference to `behavior_history` in
+`training.json`). Older `training.json` and `experiment.json` files without
+behavior keys load as version `0` with empty/`None` behavior data and remain
+resumable. Unknown future schemas, malformed summaries, raw events embedded in
+metadata, unsafe artifact paths, and corrupt artifacts fail clearly. Resume
+trims `behavior_history` to generations before the restored checkpoint,
+deduplicates generation entries, deterministically reproduces artifacts, and
+updates the experiment summary; unreferenced artifacts from an abandoned
+future branch may remain on disk until overwritten/cleaned in a later phase.
+Loading artifacts is available through `ai.persistence.load_behavior_artifact`
+and `load_episode_behavior`.
+
+**Storage implications:** raw timelines record one movement event per
+simulation step plus interaction events. At 1,000 steps, an episode artifact is
+typically tens to low hundreds of KB; collecting every genome in a 100-member
+population can add megabytes per generation and gigabytes over long runs.
+Collection is therefore disabled by default and summaries stay small; future
+phases can add retention policies, aggregation, or selective artifact capture.
+No behavior dashboard is implemented in Phase 1.
 
 ### Checkpoints, metadata, and saved best genomes
 
@@ -1122,7 +1296,11 @@ documented in the preceding sections.
   directory). Analytics collection is deterministic, uses no random APIs, and
   reads existing genomes/species without mutation; species/diversity metrics are
   inexpensive structural indicators, not pairwise genetic distance or
-  definitive stagnation diagnoses. **Not implemented yet:** web frontends,
+  definitive stagnation diagnoses. Optional behavior analysis is deterministic,
+  step-based, read-only, and disabled by default; patterns are heuristic
+  observable classifications rather than intent claims, and confirmed enemy
+  avoidance is unavailable from current environment signals. **Not implemented
+  yet:** web frontends,
   parallel/distributed evaluation, multi-stage automatic training, intermediate
   validation against unseen seeds, and SNES emulator integration.
 
@@ -1153,10 +1331,11 @@ Fitness evaluation, evolutionary training, and the default training CLI remain
 headless; the optional visual viewer is documented in the NEAT Integration
 section and is never imported in headless mode. Persistence, checkpoint/
 resume, and saved-best loading are available through the CLI and
-`ai.persistence`, `ai.analytics`, and `ai.experiments`. Training analytics,
-managed experiments, and experiment listing/comparison remain headless; only
-the optional visualizer imports Pygame. Not implemented yet: web dashboards,
-distributed training, or emulator integration.
+`ai.persistence`, `ai.analytics`, `ai.experiments`, and `ai.behavior`.
+Training analytics, managed experiments, experiment listing/comparison, and
+episode behavior collection/artifacts remain headless; only the optional
+visualizer imports Pygame. Not implemented yet: web dashboards, distributed
+training, or emulator integration.
 
 ## Running Tests
 
@@ -1199,7 +1378,11 @@ rejection, additional-generation resume semantics, real `SIGINT`
 interrupt/resume recovery, visual resume cleanup, generation/species/diversity
 analytics, random-state and evolution invariance checks, analytics schema
 backward compatibility and trimming, experiment creation/lifecycle/listing/
-comparison/export, legacy adoption, and paged dashboard rendering/switching.
+comparison/export, legacy adoption, paged dashboard rendering/switching,
+behavior event ordering/collection/disabled mode, movement/jump/obstacle/enemy
+metrics, pattern heuristics, empty/incomplete episodes, deterministic behavior
+artifacts and metadata compatibility, resume trimming, corrupt artifact/schema
+handling, and headless behavior collection without Pygame.
 
 Regenerate assets or screenshots when desired:
 
@@ -1258,9 +1441,15 @@ Integration configuration.
    analytics persistence, managed independent experiment directories with
    unique IDs/statuses/listing/comparison/exports, paged optional visual
    analytics dashboard, and analytics/experiment/dashboard tests and docs.
-9. **Stage 3:** evolve additional mechanics and level complexity for training.
-10. **Stage 4:** move the environment closer to the original game.
-11. **Stage 5:** integrate a SNES emulator for memory reading and control.
+9. **Milestone 2.7 Phase 1 (complete):** opt-in deterministic behavioral event
+   models/collector, movement/jump/obstacle/enemy metrics, explainable pattern
+   heuristics, additive summary metadata and atomic per-episode JSON timeline
+   artifacts, experiment linkage, legacy compatibility, tests, and docs.
+10. **Milestone 2.7 Phase 2 (future):** behavior dashboard views, retention/
+    pruning, and richer analysis built on the Phase 1 event foundation.
+11. **Stage 3:** evolve additional mechanics and level complexity for training.
+12. **Stage 4:** move the environment closer to the original game.
+13. **Stage 5:** integrate a SNES emulator for memory reading and control.
 
 Web frontends, distributed/parallel training, multi-stage automatic training,
 and SNES emulation remain intentionally out of scope for the current milestone.
