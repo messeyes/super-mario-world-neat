@@ -4,11 +4,11 @@ A small retro 16-bit style 2D platformer environment written in Python with
 Pygame, inspired by classic Super Mario World games and built as the foundation
 for a future NEAT (NeuroEvolution of Augmenting Topologies) experiment.
 
-**NEAT training supports headless and live visual modes.** Milestone 2.5 adds
-versioned population checkpoints, durable training metadata/history, independent
-best-genome snapshots, deterministic resume, and saved-best visual playback.
-Training dashboards, distributed training, and SNES emulation are not
-implemented yet.
+**NEAT training supports headless and live visual modes.** Milestones 2.5 and
+2.6 add versioned population checkpoints, durable history, deterministic resume,
+saved-best playback, deterministic generation/species analytics, managed
+experiments with comparison, and a paged optional visual analytics dashboard.
+Distributed training, a web frontend, and SNES emulation are not implemented.
 
 ## Screenshots
 
@@ -43,13 +43,14 @@ All visuals and audio are original assets generated procedurally by scripts in
 
 ![Best agent playback](docs/screenshots/best_agent.png)
 
-## Current Status — Milestone 2.5
+## Current Status — Milestone 2.6
 
 Stage 1 (core simulation), Stage 1.5 (retro polish and gameplay expansion),
 Milestone 2.1 (observation and action interfaces), Milestone 2.2
 (NEAT-Python integration), Milestone 2.3 (fitness and evolution),
-Milestone 2.4 (visual training and live agent viewer), and Milestone 2.5
-(training persistence and resume) are complete:
+Milestone 2.4 (visual training and live agent viewer), Milestone 2.5
+(training persistence and resume), and Milestone 2.6 (training analytics and
+experiment management) are complete:
 
 - Original pixel art player sprites with idle, walk, run, jump, fall, hurt,
   death, and victory animations; small, big, and fire forms.
@@ -84,7 +85,16 @@ Milestone 2.4 (visual training and live agent viewer), and Milestone 2.5
   best-genome snapshots, deterministic `--resume` with additional-generation
   support, clear compatibility errors, and saved-best playback via
   `--play-best` or `--show-best`.
-- 226 automated tests that run with dummy SDL drivers when rendering is
+- Deterministic generation analytics (fitness distribution, episode
+  completion/death rates, genome node/connection complexity), NEAT species
+  snapshots (size, fitness, age, official stagnation, appearance/disappearance),
+  structural diversity indicators, and documented stagnation observations.
+- Managed independent experiment directories with unique IDs, atomic status and
+  summary metadata, listing by ID/name, comparison with configuration/seed
+  mismatch warnings, and JSON/CSV comparison export.
+- Optional paged visual analytics dashboard (Overview, Fitness, Species,
+  Diversity, Experiments) over only the metrics actually collected.
+- 263 automated tests that run with dummy SDL drivers when rendering is
   exercised; ordinary headless tests never open a window or initialize Pygame.
 
 ## Technologies
@@ -269,6 +279,8 @@ super-mario-world-neat/
 │   │   ├── evaluator.py       # Fair per-genome fitness evaluation
 │   │   ├── evolution.py       # Population.run() loop, reporter, results
 │   │   ├── fitness.py         # Deterministic progress-oriented fitness
+│   │   ├── analytics.py       # Generation, species, diversity, stagnation metrics
+│   │   ├── experiments.py     # Experiment IDs, lifecycle, listing, comparison
 │   │   ├── neat_agent.py      # Observations -> network -> ActionController -> Action
 │   │   ├── network_factory.py # Official FeedForwardNetwork construction
 │   │   ├── persistence.py     # Checkpoints, metadata, history, best genomes
@@ -276,7 +288,7 @@ super-mario-world-neat/
 │   │   ├── train.py           # Headless/visual training CLI entry point
 │   │   └── visualizer/        # Optional Pygame viewer (not imported headless)
 │   │       ├── window.py      # Shared window, controls, speed, and cleanup
-│   │       ├── training_viewer.py # Live episode/gen stats and history graph
+│   │       ├── training_viewer.py # Paged live analytics and history dashboard
 │   │       └── best_agent_viewer.py # In-memory best-genome playback
 │   ├── audio/
 │   │   └── audio_manager.py   # Music/SFX playback, toggles, volume, fallback
@@ -298,7 +310,7 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 226 automated tests
+├── tests/                     # 263 automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
 │   ├── generate_art.py        # Original pixel art generator
@@ -705,6 +717,14 @@ PYTHONPATH=src python -m ai.train \
 - `--resume` takes a `neat-checkpoint-N` file and restores generation `N`.
 - `--play-best` takes a checkpoint directory and plays its saved best genome
   visually without running training.
+- `--experiment-name NAME` creates a new managed experiment under
+  `--experiments-dir` (default `checkpoints`) with a unique slug/ID directory.
+- `--experiment-dir PATH` uses an explicit new experiment directory;
+  `--experiments-dir PATH` sets the base for named experiments, listing, and
+  comparison.
+- `--list-experiments` lists stored experiments and exits; `--compare-experiments
+  ID_OR_NAME ...` compares two or more experiments, optionally exporting with
+  `--comparison-output PATH` (`.json` or `.csv`).
 
 The command is headless by default, prints each generation line, then prints a
 `Best genome:` line with id, fitness, generation, stage, progress, completed,
@@ -713,6 +733,139 @@ completion, `130` when interrupted, and `2` for invalid arguments, missing or
 invalid configuration, incompatible resume settings, or corrupt checkpoints.
 Full graphical rendering is not used unless `--visual`, `--show-best`, or
 `--play-best` is requested, and headless runs never import Pygame.
+
+### Training analytics and experiment management
+
+Analytics are collected from completed generations without consuming or
+modifying Python's random state, genome structures, selection, crossover,
+mutation, fitness, or NEAT stagnation behavior. `GenerationStats` retains its
+original eight fields (best/mean/min fitness, species count, evaluated genomes,
+best progress, completed count, generation) and adds optional derived fields;
+unavailable metrics remain `None` rather than being invented. Full nested
+analytics are persisted in `training.json`.
+
+#### Metric definitions
+
+- **Population:** population size, number of genomes with finite fitness,
+  best/mean/min fitness, population fitness standard deviation
+  (`sqrt(mean((fitness - mean)^2))`), and best-fitness improvement versus the
+  previous recorded generation when one exists.
+- **Episodes:** based only on per-genome evaluator episode results. Progress is
+  clamped to `[0, 1]`. Records include reliable episode count, best and mean
+  progress, completed count/rate, death count/rate, and mean timesteps. Missing
+  results produce `None` rates/progress/timesteps and zero counts.
+- **Genome complexity:** average, minimum, and maximum number of node records
+  (`len(genome.nodes)`) and connection records (`len(genome.connections)`) over
+  population genomes, plus count distributions. These are structural counts,
+  not pairwise genome distance. No genome is modified.
+- **Species:** taken after evaluation from `DefaultSpeciesSet`. Each species
+  records sorted ID, member count, finite member fitness best/mean, age
+  (`generation - created`), official `last_improved` / stagnation age,
+  stagnant flag using `config.stagnation_config.max_stagnation` when available,
+  representative key, and sorted member keys. Population species metrics include
+  largest/smallest/average size, size distribution, newly appearing IDs, and IDs
+  that disappeared versus the previous analytics record. First generation
+  species count as appearing.
+- **Diversity indicators:** average node/connection counts, distinct
+  `(node_count, connection_count)` structure count and ratio over population,
+  species population-size distribution, and Shannon entropy (base 2) of that
+  species-size distribution. Species count alone is **not** treated as genetic
+  diversity and no expensive pairwise distance analysis is performed.
+- **Stagnation observations:** trailing consecutive generations without a
+  strict best-fitness improvement, consecutive species-count declines, and
+  consecutive distinct-structure-count declines. Configurable thresholds default
+  to best fitness `10`, species decline `5`, and structural diversity decline
+  `3` generations (`EvolutionTrainer(stagnation_thresholds=...)` accepts a
+  `StagnationThresholds` object or mapping). Exceeded thresholds produce warning
+  strings only; they never alter NEAT or the configured stagnation algorithm.
+
+#### Analytics schema and resume compatibility
+
+`training.json` keeps all Milestone 2.5 fields and adds
+`analytics_schema_version: 1` and `analytics_history`, a list of nested records
+containing `population`, `episodes`, `complexity`, `species`, `diversity`, and
+`stagnation` sections. There is no second history file. Writes remain atomic.
+Metadata from Milestone 2.5 without these keys is read as schema version `0`
+with no prior analytics; subsequent completed generations add version-1
+records. Unknown future schema versions, malformed analytics records, duplicate
+or out-of-range generations are rejected with checkpoint errors (CLI exit `2`).
+Resume filters analytics to generations before the restored checkpoint,
+deduplicates generation records, extends history deterministically, and retains
+analytics compatibility with older checkpoints. Training results from an
+uninterrupted run and an interrupted+resumed run with equal settings remain
+identical, including analytics.
+
+#### Managed experiments and directory layout
+
+Named or explicit managed experiments live in independent directories, each
+containing its own `experiment.json`, `training.json`, checkpoints, and best
+genome snapshots:
+
+```text
+checkpoints/baseline/
+├── experiment.json             # Identity, status, configuration summary
+├── training.json               # History + versioned analytics
+├── neat-checkpoint-1
+├── best_genome.pkl
+└── best-genome-g0-k123.pkl
+```
+
+`--experiment-name baseline` creates the first as `checkpoints/baseline`, and
+later same-name runs receive unique suffix IDs such as `baseline-2` without
+overwriting existing data. Explicit `--experiment-dir` or managed
+`--checkpoint-dir` directories reject existing nonempty content. Legacy direct
+`--checkpoint-dir` runs without experiment flags remain compatible; resuming a
+legacy directory adopts an experiment record using the directory name while
+preserving stored training metadata. Resume always preserves the original
+experiment ID and name, rejects conflicting `--experiment-name` /
+`--experiment-dir` / `--checkpoint-dir`, and updates status to `RUNNING` then
+`COMPLETED` or `INTERRUPTED` (`FAILED` on execution errors). Resuming an older
+checkpoint trims both training history and the experiment summary to the
+restored branch.
+
+Experiment metadata is written atomically and includes schema/project
+versions, ID, name, status (`CREATED`, `RUNNING`, `COMPLETED`, `INTERRUPTED`,
+`FAILED`), timestamps, training configuration summary/fingerprint, seeds,
+maximum steps, generations executed, best fitness/generation/progress, latest
+mean fitness, evaluated/completed counts, completion/death metrics, species
+count, average complexity, checkpoint directory/latest checkpoint, and error
+text if failed. Training history remains in `training.json`, referenced by
+`experiment.json`.
+
+#### Listing and comparing experiments
+
+```bash
+# Named independent experiments (headless)
+PYTHONPATH=src python -m ai.train --generations 100 --experiment-name baseline \
+  --seed 42 --env-seed 7 --max-steps 1000
+
+PYTHONPATH=src python -m ai.train --generations 100 --experiment-name treatment \
+  --seed 43 --env-seed 7 --max-steps 1000
+
+# Optional explicit experiment directory
+PYTHONPATH=src python -m ai.train --generations 100 \
+  --experiment-dir checkpoints/custom --experiment-name custom
+
+# List stored experiments (defaults to checkpoints)
+PYTHONPATH=src python -m ai.train --list-experiments
+
+# Compare by unique ID, name, or path and export JSON or CSV
+PYTHONPATH=src python -m ai.train \
+  --compare-experiments baseline treatment \
+  --comparison-output comparison.json
+```
+
+Comparison output shows ID, name, status, NEAT configuration fingerprint,
+training/environment seeds, max steps, generations executed, best fitness,
+best generation, last mean fitness, best progress, completed/evaluated episodes,
+completion rate, death count/rate, species count, average node/connection
+counts, latest checkpoint, and checkpoint directory. Missing fields render as
+`unavailable`. Explicit warnings identify differing config fingerprints, seeds,
+or max steps as not directly equivalent and flag incomplete experiments.
+`.json` and `.csv` exports are written with standard-library modules only;
+listing and comparison never import Pygame. Optionally use `--experiments-dir`
+to choose a different base directory; `--checkpoint-dir` also acts as the base
+for listing/comparison when provided without training.
 
 ### Checkpoints, metadata, and saved best genomes
 
@@ -886,6 +1039,7 @@ PYTHONPATH=src python -m ai.train \
 | --- | --- |
 | `ESC` or close window | Safely interrupts training/playback, closes resources, exit code `130`. |
 | `SPACE` | Pauses/resumes visualization; simulation steps do not advance while paused. |
+| `TAB` / `RIGHT` / `LEFT` or `1`-`5` | Pages analytics dashboard views without advancing simulation. |
 | `+` / `=` | Increases visual speed (visual pacing only). |
 | `-` | Decreases visual speed (visual pacing only). |
 
@@ -910,6 +1064,22 @@ stage progress). The right side shows:
   species count.
 - **History graph:** simple Pygame plots updated at the end of every
   generation for best fitness, mean fitness, and best progress.
+- **Paged analytics dashboard:** press `TAB`/`RIGHT` for the next view,
+  `LEFT` for the previous view, or `1`-`5` to select directly. Views are:
+  **Overview** (generation, population, evaluated, best/mean fitness, best
+  progress, completion rate/count, species, episode details, history graph),
+  **Fitness** (best/mean/min/stddev, latest improvement, completion rate,
+  fitness graph), **Species** (count, size range/average, appearing/disappeared
+  counts, count graph, latest species rows), **Diversity** (average/min-max
+  node/connection counts, distinct structures/ratio, species entropy,
+  complexity graph, stagnation observations), and **Experiments** (experiment
+  ID/name/status, generations, best metrics, seeds, max steps, population size,
+  truncated configuration fingerprint, latest checkpoint, directory). Views
+  display only collected values or `-`/`NO ...` placeholders. On resume the
+  viewer loads restored history/analytics and experiment identity.
+  View switching only redraws the panel; it does not advance simulation steps
+  or affect evaluation/fitness. Other controls (`ESC`, `SPACE`, `+`, `-`)
+  remain unchanged.
 
 #### Best-agent visual playback
 
@@ -949,7 +1119,10 @@ documented in the preceding sections.
   drawing differ. Tests compare visual and headless training outputs under
   identical settings, including resuming from checkpoints.
 - Training remains sequential and in-process (one writer per checkpoint
-  directory). **Not implemented yet:** training dashboards,
+  directory). Analytics collection is deterministic, uses no random APIs, and
+  reads existing genomes/species without mutation; species/diversity metrics are
+  inexpensive structural indicators, not pairwise genetic distance or
+  definitive stagnation diagnoses. **Not implemented yet:** web frontends,
   parallel/distributed evaluation, multi-stage automatic training, intermediate
   validation against unseen seeds, and SNES emulator integration.
 
@@ -980,8 +1153,10 @@ Fitness evaluation, evolutionary training, and the default training CLI remain
 headless; the optional visual viewer is documented in the NEAT Integration
 section and is never imported in headless mode. Persistence, checkpoint/
 resume, and saved-best loading are available through the CLI and
-`ai.persistence`. Not implemented yet: training dashboards, distributed
-training, or emulator integration.
+`ai.persistence`, `ai.analytics`, and `ai.experiments`. Training analytics,
+managed experiments, and experiment listing/comparison remain headless; only
+the optional visualizer imports Pygame. Not implemented yet: web dashboards,
+distributed training, or emulator integration.
 
 ## Running Tests
 
@@ -1021,7 +1196,10 @@ species/membership/random-state recovery, atomic checkpoint and metadata
 writes, corrupt/missing artifact handling, best-genome persistence and
 playback loading, history preservation without duplicates, compatibility
 rejection, additional-generation resume semantics, real `SIGINT`
-interrupt/resume recovery, and visual resume cleanup.
+interrupt/resume recovery, visual resume cleanup, generation/species/diversity
+analytics, random-state and evolution invariance checks, analytics schema
+backward compatibility and trimming, experiment creation/lifecycle/listing/
+comparison/export, legacy adoption, and paged dashboard rendering/switching.
 
 Regenerate assets or screenshots when desired:
 
@@ -1075,10 +1253,14 @@ Integration configuration.
    history, independent best-genome snapshots and `--play-best` playback,
    deterministic `--resume` with compatibility validation and additional
    generations, interruption recovery, and tests/documentation.
-8. **Stage 3:** evolve additional mechanics and level complexity for training.
-9. **Stage 4:** move the environment closer to the original game.
-10. **Stage 5:** integrate a SNES emulator for memory reading and control.
+8. **Milestone 2.6 (complete):** deterministic generation/episode/complexity
+   analytics, NEAT species/diversity/stagnation indicators, additive versioned
+   analytics persistence, managed independent experiment directories with
+   unique IDs/statuses/listing/comparison/exports, paged optional visual
+   analytics dashboard, and analytics/experiment/dashboard tests and docs.
+9. **Stage 3:** evolve additional mechanics and level complexity for training.
+10. **Stage 4:** move the environment closer to the original game.
+11. **Stage 5:** integrate a SNES emulator for memory reading and control.
 
-Training dashboards, distributed/parallel training, multi-stage automatic
-training, and SNES emulation remain intentionally out of scope for the current
-milestone.
+Web frontends, distributed/parallel training, multi-stage automatic training,
+and SNES emulation remain intentionally out of scope for the current milestone.
