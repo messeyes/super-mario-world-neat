@@ -107,6 +107,14 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     parser.add_argument(
+        "--collect-behavior",
+        action="store_true",
+        help=(
+            "Collect deterministic behavioral events and metrics during episode "
+            "evaluation; disabled by default to preserve normal headless overhead."
+        ),
+    )
+    parser.add_argument(
         "--experiment-name",
         default=None,
         help="Human-readable name for a new managed experiment.",
@@ -463,6 +471,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 trainer_kwargs["max_steps"] = args.max_steps
             if args.checkpoint_every is not None:
                 trainer_kwargs["checkpoint_every"] = args.checkpoint_every
+            if args.collect_behavior:
+                trainer_kwargs["collect_behavior"] = True
             if args.resume is not None:
                 trainer_kwargs["resume"] = args.resume
                 if experiment is not None:
