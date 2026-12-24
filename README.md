@@ -12,7 +12,9 @@ deterministic episode behavior events, movement/jump/obstacle/enemy metrics,
 explainable behavior pattern heuristics, and atomic behavior artifacts.
 Phase 2 extends the optional Pygame dashboard with behavioral analytics pages,
 event-driven episode replay, and episode comparison without changing artifact
-formats or headless training.
+formats or headless training. Milestone 2.7 also includes a typography and
+readability pass across all eleven dashboard pages and replay using larger
+pixel-font scales, wider panel layout, bounded wrapping, and the same palette.
 
 Distributed training, a web frontend, and SNES emulation are not implemented.
 
@@ -48,6 +50,10 @@ All visuals and audio are original assets generated procedurally by scripts in
 ![Visual training viewer](docs/screenshots/visual_training.png)
 
 ![Best agent playback](docs/screenshots/best_agent.png)
+
+![Behavioral dashboard movement view](docs/screenshots/behavior_dashboard.png)
+
+![Episode replay schematic](docs/screenshots/behavior_replay.png)
 
 ## Current Status — Milestone 2.7 Phase 2
 
@@ -113,7 +119,11 @@ episode replay) are complete:
   with timeline navigation and playback controls, multiple-episode comparison
   with compatibility warnings, and six new dashboard pages (Movement, Jumps,
   Obstacles, Enemies, Behavior, Comparison) preserving the original five pages.
-- 316 automated tests that run with dummy SDL drivers when rendering is
+- Larger, consistently configured pixel-font dashboard typography across all
+  eleven analysis pages and replay, with a wider 640-pixel panel, dynamic
+  graph sizing, pixel-width wrapping/fitting, value-colored metrics, and updated
+  behavior dashboard/replay screenshots.
+- 321 automated tests that run with dummy SDL drivers when rendering is
   exercised; ordinary headless tests never open a window or initialize Pygame.
 
 ## Technologies
@@ -337,9 +347,10 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 316 automated tests
+├── tests/                     # 321 automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
+│   ├── capture_dashboard_screenshots.py # Renders behavior dashboard/replay PNGs
 │   ├── generate_art.py        # Original pixel art generator
 │   └── generate_audio.py      # Original chiptune audio generator
 ├── requirements.txt
@@ -1162,7 +1173,41 @@ Known replay limitations: only recorded coordinates/events can be shown; no
 level/obstacle/enemy geometry animation, player form/lives, camera motion, or
 action reconstruction is claimed. Comparison is limited to available behavior
 metrics plus optional external fitness/progress; it is single-process and does
-not scan raw timelines for unselected episodes.
+not scan raw timelines for unselected episodes. The comparison dashboard shows
+up to two episode columns side by side with a `SHOWING 2 OF N` note when more
+episodes are present; the comparison API retains every episode.
+
+#### Typography, layout, and resolution (Milestone 2.7 Phase 3)
+
+Dashboard typography is centralized in `ai.visualizer.typography.DashboardTypography`:
+
+| Element | Before | After |
+| --- | --- | --- |
+| Dashboard/replay title | scale `2` (14 px glyph height) | scale `3` (21 px) |
+| Section headings, metric labels, metric values, annotations, graph legends, footer | mostly scale `1` (7 px) | scale `2` (14 px) |
+| Metric labels vs values | same color/line | labels cream, values gold/cyan/green/red per meaning |
+| Panel width | `320` (window `1280×540`) | `640` (default training window `1600×540`; game viewport remains `960×540`) |
+
+All eleven views (`OVERVIEW`, `FITNESS`, `SPECIES`, `DIVERSITY`,
+`EXPERIMENTS`, `MOVEMENT`, `JUMPS`, `OBSTACLES`, `ENEMIES`, `BEHAVIOR`,
+`COMPARISON`) and the replay panel use the larger scales; no page retains the
+original scale-1 body text. Layout now uses a shared row grid, dynamic panel
+height from the configured game window, anchored navigation footer, wider
+graphs, pixel-width text wrapping for long values/warnings/explanations, and
+pixel-fit truncation with `..` only when a value cannot fit. Existing color
+palette, dark panel, gold titles, graph styling, controls, and navigation
+semantics are unchanged. `VisualWindow` still defaults to panel width `320`
+for direct legacy callers and accepts explicit `panel_width`; `TrainingViewer`
+requests `640`.
+
+Verified at the default game viewport (`960×540` game + `640` panel =
+`1600×540`) and at a larger `1280×720` game configuration (`1920×720` window).
+Typography tests verify every rendered text scale is at least `2`, titles use
+`3`, all text rectangles remain inside the panel, no text rectangles overlap,
+missing-data and replay views remain readable, and all views render at the
+larger height. `tools/capture_dashboard_screenshots.py` generated
+`docs/screenshots/behavior_dashboard.png` and `behavior_replay.png` with dummy
+SDL rendering; these are optional visual snapshots and not runtime assets.
 
 ### Checkpoints, metadata, and saved best genomes
 
@@ -1281,8 +1326,9 @@ pickle loading safe for untrusted files.
 
 The optional visualizer lives in `src/ai/visualizer/` and is intentionally
 isolated from fitness, evaluation, and evolution logic. It reuses the existing
-game `Renderer` on an external surface sized for the game view plus a 320-pixel
-side panel. It controls Pygame initialization and shutdown, and keeps no
+game `Renderer` on an external surface sized for the game view plus the
+TrainingViewer's 640-pixel side panel (`VisualWindow` retains a 320-pixel
+default for direct legacy callers). It controls Pygame initialization and shutdown, and keeps no
 references to finished environments or agents. Headless runs never import
 Pygame or the visualizer modules.
 

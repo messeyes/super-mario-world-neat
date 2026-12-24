@@ -50,3 +50,16 @@
 - [ ] Update README with views, navigation, artifact selection, replay controls/fidelity, comparison, compatibility, performance, and limitations.
 - [ ] Run full pytest suite plus headless subprocess import checks and real CLI behavior-artifact smoke.
 - [ ] Commit logical Conventional Commits; do not merge or open a pull request.
+
+## Phase 3 — Dashboard Typography & Readability
+
+**Goal:** Make every dashboard page and replay panel significantly more legible while keeping the existing pixel-art palette, hierarchy, functionality, and keyboard controls.
+
+- Centralized `DashboardTypography` constants in `src/ai/visualizer/typography.py`: title scale `3` (21 px glyph height, previously `2`/14 px), headings/labels/values/annotations/legends/footer scale `2` (14 px, previously mostly `1`/7 px).
+- Expanded the TrainingViewer panel from `320` to `640` logical pixels (default visual-training window `1600×540`; game viewport remains `960×540`). `VisualWindow` keeps its legacy `320` default for direct callers and accepts explicit `panel_width`.
+- Added value-colored metric rows (labels cream, values gold/cyan/green/red) while preserving existing captured text and API behavior.
+- Rewrote all eleven panel layouts plus replay to use dynamic panel bounds, a shared row/line grid, pixel-width wrapping, pixel-fit truncation, larger graph legends/annotations, and footer anchoring. The comparison view displays full readable labels, up to two episode columns, unavailable values as `-`, and compatibility warnings.
+- Added `tests/test_dashboard_typography.py` covering all eleven views, replay metadata placement, missing-data views, bounded typography, contained/non-overlapping text, and larger `1280×720` game resolution.
+- Added `|`, `[`, and `]` pixel glyphs for keyboard/navigation hints.
+- Added `tools/capture_dashboard_screenshots.py` and refreshed `docs/screenshots/behavior_dashboard.png` and `behavior_replay.png` using dummy SDL drivers.
+- No training, evaluation, fitness, behavior collection, artifact schema, replay state, comparison, experiment, checkpoint, or headless import behavior changed.
