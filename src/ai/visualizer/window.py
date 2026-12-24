@@ -34,6 +34,7 @@ class VisualWindow:
         self.speed_index = DEFAULT_SPEED_INDEX
         self.paused = False
         self.closed = False
+        self.key_callback = None
         pygame.init()
         self.screen = pygame.display.set_mode((self.width, self.height))
         pygame.display.set_caption(title)
@@ -51,6 +52,8 @@ class VisualWindow:
             return
         if event.key == pygame.K_ESCAPE:
             raise KeyboardInterrupt
+        if self.key_callback is not None and self.key_callback(event.key):
+            return
         if event.key == pygame.K_SPACE:
             self.paused = not self.paused
         elif event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
