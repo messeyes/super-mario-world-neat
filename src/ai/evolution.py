@@ -7,6 +7,7 @@ from typing import Mapping
 import neat
 
 from ai.agent_runner import EpisodeResult
+from ai.behavior import coerce_thresholds as coerce_behavior_thresholds
 from ai.analytics import (
     AnalyticsValidationError,
     GenerationAnalytics,
@@ -175,6 +176,11 @@ class TrainingReporter(neat.reporting.BaseReporter):
             self.best_generation = int(self.generation)
             self.best_episode = results[best_genome.key].episode
         if self.persistence is not None:
+            behavior_episodes = []
+            for key in sorted(results):
+                behavior = getattr(results[key].episode, "behavior", None)
+                if behavior is not None:
+                    behavior_episodes.append((key, behavior))
             self.persistence.record_generation(
                 stats,
                 best_genome=self.best_genome,
@@ -182,6 +188,7 @@ class TrainingReporter(neat.reporting.BaseReporter):
                 best_fitness=self.best_fitness,
                 best_episode=self.best_episode,
                 analytics=analytics,
+                behavior_episodes=behavior_episodes or None,
             )
         if self.persistence is not None and self.persistence.experiment is not None:
             self._notify_experiment_observer(self.persistence.experiment)
@@ -211,6 +218,8 @@ class EvolutionTrainer:
         resume: str | Path | None = None,
         stagnation_thresholds=None,
         experiment=None,
+        collect_behavior: bool = False,
+        behavior_thresholds=None,
     ):
         if isinstance(generations, bool) or not isinstance(generations, int):
             raise TypeError("generations must be an int")
@@ -257,9 +266,14 @@ class EvolutionTrainer:
             raise TypeError(
                 "stagnation_thresholds must be StagnationThresholds, a mapping, or None"
             )
+        if not isinstance(collect_behavior, bool):
+            raise TypeError("collect_behavior must be a bool")
+        behavior_thresholds = coerce_behavior_thresholds(behavior_thresholds)
 
         self.generations = generations
         self.stagnation_thresholds = stagnation_thresholds
+        self.collect_behavior = collect_behavior
+        self.behavior_thresholds = behavior_thresholds
         self.experiment = experiment
         if experiment is not None and checkpoint_dir is None:
             checkpoint_dir = getattr(experiment, "directory", None)
@@ -311,6 +325,8 @@ class EvolutionTrainer:
             env_seed=env_seed,
             max_steps=max_steps,
             observer=observer,
+            collect_behavior=self.collect_behavior,
+            behavior_thresholds=self.behavior_thresholds,
         )
         self.persistence = persistence
         self._initial_history_count = len(history)
@@ -520,6 +536,9 @@ class EvolutionTrainer:
             checkpoint_every=effective_checkpoint_every,
             history=state.history,
             analytics_history=state.analytics_history,
+            behavior_history=state.behavior_history,
+            behavior_schema_version=state.behavior_schema_version,
+            behavior_artifacts=state.behavior_artifacts,
             best_history=state.best_history,
             current_generation=state.generation,
             latest_checkpoint=state.latest_checkpoint,

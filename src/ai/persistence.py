@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import difflib
 import gzip
 import hashlib
@@ -17,6 +18,15 @@ from typing import Callable
 import neat
 
 from ai.agent_runner import EpisodeResult
+from ai.behavior import (
+    BEHAVIOR_SCHEMA_VERSION,
+    BehaviorValidationError,
+    EpisodeBehavior,
+    behavior_from_dict,
+    behavior_summary_to_dict,
+    behavior_to_dict,
+    validate_behavior_summary,
+)
 from ai.analytics import (
     ANALYTICS_SCHEMA_VERSION,
     AnalyticsValidationError,
@@ -32,6 +42,7 @@ FORMAT_VERSION = 1
 METADATA_FILENAME = "training.json"
 BEST_GENOME_FILENAME = "best_genome.pkl"
 CHECKPOINT_PREFIX = "neat-checkpoint-"
+BEHAVIOR_ARTIFACT_DIR = "behavior"
 
 _BEST_RECORD_FIELDS = {
     "key",
@@ -63,6 +74,9 @@ class RestoredTrainingState:
     metadata: dict
     history: list
     analytics_history: list[GenerationAnalytics]
+    behavior_history: list[dict]
+    behavior_schema_version: int
+    behavior_artifacts: str | None
     best_history: list[dict]
     best_genome: neat.DefaultGenome | None
     best_generation: int | None
@@ -343,6 +357,127 @@ def _validate_best_record(data, current_generation: int) -> dict:
     return record
 
 
+def _validate_behavior_artifact(value, name: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise CheckpointError(
+            f"invalid behavior metadata: {name} must be a relative artifact path"
+        )
+    path = Path(value)
+    if path.is_absolute() or any(part in ("", ".", "..") for part in path.parts):
+        raise CheckpointError(
+            f"invalid behavior metadata: {name} must be a safe relative path"
+        )
+    if len(path.parts) != 2 or path.parts[0] != BEHAVIOR_ARTIFACT_DIR:
+        raise CheckpointError(
+            f"invalid behavior metadata: {name} must be under {BEHAVIOR_ARTIFACT_DIR}/"
+        )
+    if path.suffix != ".json":
+        raise CheckpointError(
+            f"invalid behavior metadata: {name} must be a JSON file"
+        )
+    return value
+
+
+def _validate_behavior_episode(item, generation: int) -> dict:
+    if not isinstance(item, dict):
+        raise CheckpointError("invalid behavior metadata: episode must be an object")
+    required = {"genome_key", "artifact", "summary"}
+    if set(item) != required:
+        raise CheckpointError(
+            "invalid behavior metadata: episode record is malformed"
+        )
+    genome_key = _require_int(item.get("genome_key"), "behavior.genome_key", minimum=0)
+    artifact = _validate_behavior_artifact(
+        item.get("artifact"), "behavior.artifact"
+    )
+    expected_artifact = (
+        f"{BEHAVIOR_ARTIFACT_DIR}/episode-g{generation}-k{genome_key}.json"
+    )
+    if artifact != expected_artifact:
+        raise CheckpointError(
+            "invalid behavior metadata: artifact path does not match "
+            "generation and genome key"
+        )
+    try:
+        summary = validate_behavior_summary(item.get("summary"))
+    except BehaviorValidationError as exc:
+        raise CheckpointError(f"invalid behavior metadata: {exc}") from exc
+    if "events" in summary:
+        raise CheckpointError(
+            "invalid behavior metadata: episode summaries must not contain raw events"
+        )
+    return {
+        "genome_key": genome_key,
+        "artifact": artifact,
+        "summary": copy.deepcopy(summary),
+    }
+
+
+def _validate_behavior_history(data: dict, current_generation: int):
+    version = data.get("behavior_schema_version", 0)
+    if isinstance(version, bool) or not isinstance(version, int):
+        raise CheckpointError(
+            "invalid behavior metadata: behavior_schema_version must be an int"
+        )
+    if version < 0 or version > BEHAVIOR_SCHEMA_VERSION:
+        raise CheckpointError(
+            "unsupported behavior schema version: "
+            f"{version!r} (supported: {BEHAVIOR_SCHEMA_VERSION})"
+        )
+    artifacts = data.get("behavior_artifacts")
+    if artifacts is not None and artifacts != BEHAVIOR_ARTIFACT_DIR:
+        raise CheckpointError(
+            f"invalid behavior metadata: behavior_artifacts must be {BEHAVIOR_ARTIFACT_DIR!r} or null"
+        )
+    raw_history = data.get("behavior_history", [])
+    if not isinstance(raw_history, list):
+        raise CheckpointError(
+            "invalid behavior metadata: behavior_history must be a list"
+        )
+    if version == 0 and raw_history:
+        raise CheckpointError(
+            "invalid behavior metadata: behavior_history requires behavior_schema_version"
+        )
+    if raw_history and artifacts != BEHAVIOR_ARTIFACT_DIR:
+        raise CheckpointError(
+            "invalid behavior metadata: behavior_history requires "
+            f"behavior_artifacts={BEHAVIOR_ARTIFACT_DIR!r}"
+        )
+    history = []
+    for raw in raw_history:
+        if not isinstance(raw, dict) or set(raw) != {"generation", "episodes"}:
+            raise CheckpointError(
+                "invalid behavior metadata: behavior_history entry is malformed"
+            )
+        generation = _require_int(
+            raw.get("generation"), "behavior_history.generation", minimum=0
+        )
+        if generation >= current_generation:
+            raise CheckpointError(
+                "invalid behavior metadata: behavior generation is out of range"
+            )
+        if history and generation <= history[-1]["generation"]:
+            raise CheckpointError(
+                "invalid behavior metadata: behavior generations must increase"
+            )
+        episodes_data = raw.get("episodes")
+        if not isinstance(episodes_data, list):
+            raise CheckpointError(
+                "invalid behavior metadata: behavior episodes must be a list"
+            )
+        episodes = [
+            _validate_behavior_episode(item, generation)
+            for item in episodes_data
+        ]
+        keys = [item["genome_key"] for item in episodes]
+        if keys != sorted(keys) or len(keys) != len(set(keys)):
+            raise CheckpointError(
+                "invalid behavior metadata: episode genome keys must be unique and sorted"
+            )
+        history.append({"generation": generation, "episodes": episodes})
+    return version, artifacts, history
+
+
 def validate_metadata(data: dict) -> dict:
     if not isinstance(data, dict):
         raise CheckpointError("invalid training metadata: expected an object")
@@ -426,6 +561,10 @@ def validate_metadata(data: dict) -> dict:
             )
         analytics_history.append(analytics_to_dict(parsed_analytics))
 
+    behavior_version, behavior_artifacts, behavior_history = (
+        _validate_behavior_history(data, current_generation)
+    )
+
     best_data = data.get("best_history")
     if not isinstance(best_data, list):
         raise CheckpointError(
@@ -500,6 +639,9 @@ def validate_metadata(data: dict) -> dict:
         "history": history,
         "analytics_schema_version": analytics_version,
         "analytics_history": analytics_history,
+        "behavior_schema_version": behavior_version,
+        "behavior_artifacts": behavior_artifacts,
+        "behavior_history": behavior_history,
         "best_history": best_history,
         "best_genome": best_genome,
         "best_fitness": data.get("best_fitness"),
@@ -548,6 +690,46 @@ def _load_best_record(
     return genome
 
 
+def behavior_artifact_path(
+    directory: str | Path, generation: int, genome_key: int
+) -> Path:
+    generation_value = _require_int(
+        generation, "behavior.generation", minimum=0
+    )
+    key_value = _require_int(genome_key, "behavior.genome_key", minimum=0)
+    return (
+        Path(directory)
+        / BEHAVIOR_ARTIFACT_DIR
+        / f"episode-g{generation_value}-k{key_value}.json"
+    )
+
+
+def load_episode_behavior(path: str | Path) -> EpisodeBehavior:
+    artifact_path = Path(path)
+    if not artifact_path.is_file():
+        raise CheckpointError(f"behavior artifact not found: {artifact_path}")
+    try:
+        data = json.loads(artifact_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise CheckpointError(
+            f"invalid behavior artifact {artifact_path}: {exc}"
+        ) from exc
+    try:
+        return behavior_from_dict(data)
+    except BehaviorValidationError as exc:
+        raise CheckpointError(
+            f"invalid behavior artifact {artifact_path}: {exc}"
+        ) from exc
+
+
+def load_behavior_artifact(
+    directory: str | Path, generation: int, genome_key: int
+) -> EpisodeBehavior:
+    return load_episode_behavior(
+        behavior_artifact_path(directory, generation, genome_key)
+    )
+
+
 def _metadata_directory(path: str | Path) -> Path:
     resolved = Path(path)
     if resolved.is_dir():
@@ -582,6 +764,9 @@ class TrainingPersistence:
         checkpoint_every: int = 1,
         history=None,
         analytics_history=None,
+        behavior_history=None,
+        behavior_schema_version: int = 0,
+        behavior_artifacts: str | None = None,
         best_history=None,
         current_generation: int = 0,
         latest_checkpoint: str | None = None,
@@ -604,6 +789,9 @@ class TrainingPersistence:
         self.checkpoint_every = checkpoint_every
         self.history = list(history or ())
         self.analytics_history = list(analytics_history or ())
+        self.behavior_history = copy.deepcopy(list(behavior_history or ()))
+        self.behavior_schema_version = behavior_schema_version
+        self.behavior_artifacts = behavior_artifacts
         self.best_history = [dict(item) for item in (best_history or ())]
         self.current_generation = current_generation
         self.latest_checkpoint = latest_checkpoint
@@ -626,6 +814,9 @@ class TrainingPersistence:
             "analytics_history": [
                 analytics_to_dict(item) for item in self.analytics_history
             ],
+            "behavior_schema_version": self.behavior_schema_version,
+            "behavior_artifacts": self.behavior_artifacts,
+            "behavior_history": copy.deepcopy(self.behavior_history),
             "best_history": [dict(item) for item in self.best_history],
             "best_genome": dict(best_record) if best_record else None,
             "best_fitness": (
@@ -665,6 +856,7 @@ class TrainingPersistence:
         best_fitness: float | None,
         best_episode: EpisodeResult | None,
         analytics: GenerationAnalytics | None = None,
+        behavior_episodes=None,
     ) -> None:
         if analytics is None:
             analytics = getattr(stats, "analytics", None)
@@ -684,6 +876,63 @@ class TrainingPersistence:
             self.analytics_history.append(analytics)
             self.analytics_history.sort(key=lambda item: item.generation)
         self.current_generation = stats.generation + 1
+        behavior_summary = None
+        if behavior_episodes is not None:
+            entries = (
+                sorted(behavior_episodes.items(), key=lambda item: int(item[0]))
+                if isinstance(behavior_episodes, dict)
+                else sorted(
+                    list(behavior_episodes),
+                    key=lambda item: int(item[0]),
+                )
+            )
+            self.behavior_history = [
+                item
+                for item in self.behavior_history
+                if item["generation"] != stats.generation
+            ]
+            episode_records = []
+            pattern_counts = {}
+            for key, behavior in entries:
+                if not isinstance(behavior, EpisodeBehavior):
+                    raise CheckpointError(
+                        "invalid behavior data for completed generation"
+                    )
+                key_value = int(key)
+                artifact = behavior_artifact_path(
+                    self.directory, stats.generation, key_value
+                )
+                relative = f"{BEHAVIOR_ARTIFACT_DIR}/{artifact.name}"
+                atomic_write_json(artifact, behavior_to_dict(behavior))
+                episode_records.append(
+                    {
+                        "genome_key": key_value,
+                        "artifact": relative,
+                        "summary": behavior_summary_to_dict(behavior),
+                    }
+                )
+                for pattern in behavior.patterns:
+                    pattern_counts[pattern.identifier] = (
+                        pattern_counts.get(pattern.identifier, 0) + 1
+                    )
+            if episode_records:
+                self.behavior_schema_version = BEHAVIOR_SCHEMA_VERSION
+                self.behavior_artifacts = BEHAVIOR_ARTIFACT_DIR
+                self.behavior_history.append(
+                    {
+                        "generation": int(stats.generation),
+                        "episodes": episode_records,
+                    }
+                )
+                self.behavior_history.sort(key=lambda item: item["generation"])
+                behavior_summary = {
+                    "schema_version": BEHAVIOR_SCHEMA_VERSION,
+                    "generation": int(stats.generation),
+                    "episodes_analyzed": len(episode_records),
+                    "pattern_counts": pattern_counts,
+                    "artifact_directory": BEHAVIOR_ARTIFACT_DIR,
+                    "training_metadata_key": "behavior_history",
+                }
 
         if best_genome is not None and best_fitness is not None:
             if (
@@ -719,6 +968,7 @@ class TrainingPersistence:
                     dict(self.best_history[-1]) if self.best_history else None
                 ),
                 latest_checkpoint=self.latest_checkpoint,
+                behavior=behavior_summary,
             )
 
     def note_checkpoint(self, path: str | Path, generation: int) -> None:
@@ -880,6 +1130,16 @@ def restore_training_state(
                     stats, analytics_by_generation.get(stats.generation)
                 )
             )
+    behavior_history = [
+        copy.deepcopy(item)
+        for item in metadata.get("behavior_history", [])
+        if item["generation"] < generation
+    ]
+    behavior_schema_version = metadata.get("behavior_schema_version", 0)
+    behavior_artifacts = metadata.get("behavior_artifacts")
+    if not behavior_history and metadata.get("behavior_schema_version", 0) == 0:
+        behavior_schema_version = 0
+        behavior_artifacts = None
     best_history = [
         dict(item)
         for item in metadata["best_history"]
@@ -912,6 +1172,9 @@ def restore_training_state(
         metadata=metadata,
         history=history,
         analytics_history=analytics_history,
+        behavior_history=behavior_history,
+        behavior_schema_version=behavior_schema_version,
+        behavior_artifacts=behavior_artifacts,
         best_history=best_history,
         best_genome=best_genome,
         best_generation=(

@@ -7,6 +7,7 @@ from typing import Iterable
 import neat
 
 from ai.agent_runner import AgentRunner, EpisodeResult
+from ai.behavior import coerce_thresholds
 from ai.config_loader import load_neat_config, validate_neat_config
 from ai.fitness import compute_fitness
 
@@ -27,6 +28,8 @@ class Evaluator:
         max_steps: int = 1000,
         runner: AgentRunner | None = None,
         observer=None,
+        collect_behavior: bool = False,
+        behavior_thresholds=None,
     ):
         if config is None or isinstance(config, (str, Path)):
             config = load_neat_config(config)
@@ -39,11 +42,26 @@ class Evaluator:
             raise ValueError("max_steps must be positive")
         self.env_seed = env_seed
         self.max_steps = max_steps
-        self.runner = (
-            runner
-            if runner is not None
-            else AgentRunner(self.config, max_steps=max_steps, seed=env_seed)
-        )
+        if not isinstance(collect_behavior, bool):
+            raise TypeError("collect_behavior must be a bool")
+        self.collect_behavior = collect_behavior
+        self.behavior_thresholds = coerce_thresholds(behavior_thresholds)
+        if runner is not None:
+            if collect_behavior:
+                try:
+                    runner.collect_behavior = collect_behavior
+                    runner.behavior_thresholds = self.behavior_thresholds
+                except AttributeError:
+                    pass
+            self.runner = runner
+        else:
+            self.runner = AgentRunner(
+                self.config,
+                max_steps=max_steps,
+                seed=env_seed,
+                collect_behavior=collect_behavior,
+                behavior_thresholds=self.behavior_thresholds,
+            )
         self.last_results: dict[int, GenomeEvaluation] = {}
         self.observer = observer
 

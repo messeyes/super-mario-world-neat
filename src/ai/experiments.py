@@ -8,6 +8,8 @@ import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ai.behavior import BEHAVIOR_SCHEMA_VERSION
+
 PROJECT_NAME = "super-mario-world-neat"
 EXPERIMENT_SCHEMA_VERSION = 1
 EXPERIMENT_FILENAME = "experiment.json"
@@ -101,6 +103,36 @@ def _validate_fingerprint(value):
     return value
 
 
+def _validate_behavior_record(data: dict, *, version: int):
+    if version not in (0, BEHAVIOR_SCHEMA_VERSION):
+        raise ExperimentError(
+            f"unsupported experiment behavior schema version: {version!r}"
+        )
+    behavior = data.get("behavior")
+    if behavior is None:
+        return None
+    if not isinstance(behavior, dict):
+        raise ExperimentError(
+            "invalid experiment metadata: behavior must be an object or null"
+        )
+    schema_version = behavior.get("schema_version")
+    if schema_version != BEHAVIOR_SCHEMA_VERSION:
+        raise ExperimentError(
+            f"unsupported experiment behavior schema version: {schema_version!r}"
+        )
+    pattern_counts = behavior.get("pattern_counts", {})
+    if not isinstance(pattern_counts, dict):
+        raise ExperimentError(
+            "invalid experiment metadata: behavior.pattern_counts must be an object"
+        )
+    for value in pattern_counts.values():
+        if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+            raise ExperimentError(
+                "invalid experiment metadata: behavior pattern counts must be non-negative ints"
+            )
+    return dict(behavior)
+
+
 def _normalize_record(data: dict, directory: Path) -> dict:
     if not isinstance(data, dict):
         raise ExperimentError("invalid experiment metadata: expected an object")
@@ -141,6 +173,12 @@ def _normalize_record(data: dict, directory: Path) -> dict:
         raise ExperimentError(
             "invalid experiment metadata: latest_checkpoint must be a string or null"
         )
+    behavior_version = data.get("behavior_schema_version", 0)
+    if isinstance(behavior_version, bool) or not isinstance(behavior_version, int):
+        raise ExperimentError(
+            "invalid experiment metadata: behavior_schema_version must be an int"
+        )
+    behavior = _validate_behavior_record(data, version=behavior_version)
     training_config = data.get("training_config")
     if training_config is None:
         training_config = {
@@ -194,6 +232,8 @@ def _normalize_record(data: dict, directory: Path) -> dict:
         "checkpoint_dir": str(directory),
         "latest_checkpoint": latest_checkpoint,
         "training_metadata": TRAINING_METADATA_FILENAME,
+        "behavior_schema_version": behavior_version,
+        "behavior": behavior,
         "error": data.get("error"),
     }
 
@@ -233,6 +273,26 @@ def _summary_from_training_metadata(metadata: dict) -> dict:
     death_rate = analytics_episodes.get("death_rate")
     if last_analytics is not None and analytics_episodes.get("completion_rate") is not None:
         completion_rate = analytics_episodes["completion_rate"]
+    behavior_history = metadata.get("behavior_history") or []
+    behavior = None
+    if behavior_history:
+        latest_behavior = behavior_history[-1]
+        pattern_counts = {}
+        episodes = latest_behavior.get("episodes") or []
+        for episode in episodes:
+            patterns = (episode.get("summary") or {}).get("patterns") or []
+            for pattern in patterns:
+                identifier = pattern.get("identifier")
+                if isinstance(identifier, str):
+                    pattern_counts[identifier] = pattern_counts.get(identifier, 0) + 1
+        behavior = {
+            "schema_version": metadata.get("behavior_schema_version", 1),
+            "generation": latest_behavior.get("generation"),
+            "episodes_analyzed": len(episodes),
+            "pattern_counts": pattern_counts,
+            "artifact_directory": metadata.get("behavior_artifacts") or "behavior",
+            "training_metadata_key": "behavior_history",
+        }
     return {
         "generations_executed": metadata.get("current_generation", 0),
         "best_fitness": metadata.get("best_fitness"),
@@ -248,6 +308,8 @@ def _summary_from_training_metadata(metadata: dict) -> dict:
         "average_node_count": analytics_complexity.get("average_node_count"),
         "average_connection_count": analytics_complexity.get("average_connection_count"),
         "latest_checkpoint": metadata.get("latest_checkpoint"),
+        "behavior_schema_version": metadata.get("behavior_schema_version", 0),
+        "behavior": behavior,
     }
 
 
@@ -297,6 +359,7 @@ class ExperimentStore:
         current_generation: int | None = None,
         best_record: dict | None = None,
         latest_checkpoint: str | None = None,
+        behavior: dict | None = None,
     ) -> None:
         record = self.record
         if current_generation is None:
@@ -338,6 +401,11 @@ class ExperimentStore:
             )
         if latest_checkpoint is not None:
             record["latest_checkpoint"] = Path(latest_checkpoint).name
+        if behavior is not None:
+            record["behavior"] = dict(behavior)
+            record["behavior_schema_version"] = behavior.get(
+                "schema_version", BEHAVIOR_SCHEMA_VERSION
+            )
         self._write()
 
     def sync_from_training_metadata(self, metadata: dict) -> None:
@@ -518,6 +586,8 @@ def create_experiment(
         "checkpoint_dir": str(experiment_dir),
         "latest_checkpoint": summary.get("latest_checkpoint"),
         "training_metadata": TRAINING_METADATA_FILENAME,
+        "behavior_schema_version": summary.get("behavior_schema_version", 0),
+        "behavior": summary.get("behavior"),
         "error": None,
     }
     store = ExperimentStore(experiment_dir, record)
@@ -685,6 +755,8 @@ def _comparison_summary(record: dict, directory: Path) -> dict:
         "average_connection_count": record.get("average_connection_count"),
         "checkpoint_dir": record.get("checkpoint_dir", str(directory)),
         "latest_checkpoint": record.get("latest_checkpoint"),
+        "behavior_schema_version": record.get("behavior_schema_version", 0),
+        "behavior": record.get("behavior"),
         "error": record.get("error"),
     }
 
