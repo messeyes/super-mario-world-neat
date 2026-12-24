@@ -2,10 +2,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Mapping
 
 import neat
 
 from ai.agent_runner import EpisodeResult
+from ai.analytics import (
+    AnalyticsValidationError,
+    GenerationAnalytics,
+    StagnationThresholds,
+    apply_analytics_to_stats,
+    collect_generation_analytics,
+)
 from ai.config_loader import load_neat_config, validate_neat_config
 from ai.evaluator import Evaluator
 from ai.persistence import (
@@ -32,6 +40,22 @@ class GenerationStats:
     evaluated: int
     best_progress: float
     completed: int
+    fitness_stddev: float | None = None
+    mean_progress: float | None = None
+    completion_rate: float | None = None
+    death_count: int | None = None
+    death_rate: float | None = None
+    mean_timesteps: float | None = None
+    avg_node_count: float | None = None
+    avg_connection_count: float | None = None
+    min_node_count: int | None = None
+    max_node_count: int | None = None
+    min_connection_count: int | None = None
+    max_connection_count: int | None = None
+    population_size: int | None = None
+    episode_count: int | None = None
+    fitness_improvement: float | None = None
+    analytics: object | None = None
 
 
 @dataclass(frozen=True)
@@ -59,10 +83,20 @@ class TrainingReporter(neat.reporting.BaseReporter):
         best_fitness: float | None = None,
         best_episode: EpisodeResult | None = None,
         persistence: TrainingPersistence | None = None,
+        analytics_history=None,
+        stagnation_thresholds: StagnationThresholds | None = None,
     ):
         self.evaluator = evaluator
         self.observer = observer
         self.history: list[GenerationStats] = list(history or ())
+        self.analytics_history: list[GenerationAnalytics] = list(
+            analytics_history or ()
+        )
+        self.stagnation_thresholds = (
+            stagnation_thresholds
+            if stagnation_thresholds is not None
+            else StagnationThresholds()
+        )
         self.generation: int | None = None
         self.best_genome = best_genome
         self.best_genome_key = (
@@ -98,8 +132,9 @@ class TrainingReporter(neat.reporting.BaseReporter):
             default=0.0,
         )
         completed = sum(1 for item in episodes if item.completed)
+        generation = int(self.generation)
         stats = GenerationStats(
-            generation=int(self.generation),
+            generation=generation,
             best_fitness=max(fitnesses),
             mean_fitness=sum(fitnesses) / len(fitnesses),
             min_fitness=min(fitnesses),
@@ -108,7 +143,19 @@ class TrainingReporter(neat.reporting.BaseReporter):
             best_progress=best_progress,
             completed=completed,
         )
+        analytics = collect_generation_analytics(
+            config,
+            population,
+            species,
+            results,
+            generation=generation,
+            history=self.history,
+            analytics_history=self.analytics_history,
+            thresholds=self.stagnation_thresholds,
+        )
+        stats = apply_analytics_to_stats(stats, analytics)
         self.history.append(stats)
+        self.analytics_history.append(analytics)
         print(
             f"Generation {stats.generation} | "
             f"best={stats.best_fitness:.4f} | "
@@ -134,9 +181,19 @@ class TrainingReporter(neat.reporting.BaseReporter):
                 best_generation=self.best_generation,
                 best_fitness=self.best_fitness,
                 best_episode=self.best_episode,
+                analytics=analytics,
             )
+        if self.persistence is not None and self.persistence.experiment is not None:
+            self._notify_experiment_observer(self.persistence.experiment)
         if self.observer is not None:
             self.observer.generation_finished(stats)
+
+    def _notify_experiment_observer(self, experiment) -> None:
+        if self.observer is None:
+            return
+        setter = getattr(self.observer, "set_experiment", None)
+        if callable(setter):
+            setter(dict(experiment.record))
 
 
 class EvolutionTrainer:
@@ -152,6 +209,8 @@ class EvolutionTrainer:
         checkpoint_dir: str | Path | None = None,
         checkpoint_every: int | object = _UNSET,
         resume: str | Path | None = None,
+        stagnation_thresholds=None,
+        experiment=None,
     ):
         if isinstance(generations, bool) or not isinstance(generations, int):
             raise TypeError("generations must be an int")
@@ -183,8 +242,27 @@ class EvolutionTrainer:
             raise TypeError("checkpoint_dir must be a path or None")
         if resume is not None and not isinstance(resume, (str, Path)):
             raise TypeError("resume must be a path or None")
+        if stagnation_thresholds is None:
+            stagnation_thresholds = StagnationThresholds()
+        elif isinstance(stagnation_thresholds, Mapping):
+            try:
+                stagnation_thresholds = StagnationThresholds(
+                    **dict(stagnation_thresholds)
+                )
+            except TypeError as exc:
+                raise TypeError(
+                    f"invalid stagnation thresholds: {exc}"
+                ) from exc
+        elif not isinstance(stagnation_thresholds, StagnationThresholds):
+            raise TypeError(
+                "stagnation_thresholds must be StagnationThresholds, a mapping, or None"
+            )
 
         self.generations = generations
+        self.stagnation_thresholds = stagnation_thresholds
+        self.experiment = experiment
+        if experiment is not None and checkpoint_dir is None:
+            checkpoint_dir = getattr(experiment, "directory", None)
         if resume is None:
             self._initialize_new(
                 config,
@@ -223,9 +301,11 @@ class EvolutionTrainer:
         best_fitness,
         best_episode,
         persistence: TrainingPersistence | None,
+        analytics_history=None,
     ) -> None:
         self.config = config
         self.manager = manager
+        self.observer = observer
         self.evaluator = Evaluator(
             self.config,
             env_seed=env_seed,
@@ -243,8 +323,32 @@ class EvolutionTrainer:
             best_fitness=best_fitness,
             best_episode=best_episode,
             persistence=persistence,
+            analytics_history=analytics_history,
+            stagnation_thresholds=self.stagnation_thresholds,
         )
+        if observer is not None:
+            loader = getattr(observer, "load_history", None)
+            if callable(loader) and history:
+                try:
+                    loader(
+                        history,
+                        analytics_history=analytics_history or (),
+                    )
+                except TypeError:
+                    loader(history)
+            setter = getattr(observer, "set_experiment", None)
+            if callable(setter) and self.experiment is not None:
+                setter(dict(self.experiment.record))
         self.manager.population.add_reporter(self.reporter)
+
+    def _notify_experiment(self) -> None:
+        if self.experiment is None:
+            return
+        observer = getattr(self, "observer", None)
+        if observer is not None:
+            setter = getattr(observer, "set_experiment", None)
+            if callable(setter):
+                setter(dict(self.experiment.record))
 
     def _attach_checkpointer(
         self,
@@ -288,10 +392,13 @@ class EvolutionTrainer:
                 env_seed=env_seed,
                 max_steps=max_steps,
                 checkpoint_every=checkpoint_every,
+                experiment=self.experiment,
             )
             if checkpoint_dir is not None
             else None
         )
+        if self.experiment is not None and persistence is None:
+            raise ValueError("experiment management requires persistence")
         manager = PopulationManager(config, seed=neat_seed)
         self._configure_components(
             config,
@@ -305,12 +412,25 @@ class EvolutionTrainer:
             best_fitness=None,
             best_episode=None,
             persistence=persistence,
+            analytics_history=(),
         )
         self._attach_checkpointer(
             checkpoint_every=checkpoint_every,
             last_generation=0,
             preserve_existing=False,
         )
+        if self.experiment is not None:
+            self._validate_experiment_directory(persistence.directory)
+            self.experiment.start()
+            self._notify_experiment()
+
+    def _validate_experiment_directory(self, directory: Path) -> None:
+        experiment_directory = Path(self.experiment.directory)
+        if experiment_directory.resolve() != Path(directory).resolve():
+            raise ValueError(
+                f"experiment directory {experiment_directory} does not match "
+                f"checkpoint directory {directory}"
+            )
 
     def _initialize_resume(
         self,
@@ -383,6 +503,14 @@ class EvolutionTrainer:
             metadata=metadata,
             current_config=current_config,
         )
+        experiment = self.experiment
+        if experiment is None:
+            from ai.experiments import load_experiment_or_none
+
+            experiment = load_experiment_or_none(directory)
+        if experiment is not None:
+            self.experiment = experiment
+            self._validate_experiment_directory(directory)
         persistence = TrainingPersistence(
             directory,
             config=state.config,
@@ -391,13 +519,19 @@ class EvolutionTrainer:
             max_steps=effective_max_steps,
             checkpoint_every=effective_checkpoint_every,
             history=state.history,
+            analytics_history=state.analytics_history,
             best_history=state.best_history,
             current_generation=state.generation,
             latest_checkpoint=state.latest_checkpoint,
             checkpoint_created_at=state.checkpoint_created_at,
+            experiment=experiment,
         )
         persistence.sync_latest_best()
         persistence.write_metadata()
+        if experiment is not None:
+            experiment.sync_from_training_metadata(persistence.metadata())
+            experiment.start()
+            self._notify_experiment()
         state.population.best_genome = state.best_genome
 
         manager = PopulationManager(
@@ -417,6 +551,7 @@ class EvolutionTrainer:
             best_fitness=state.best_fitness,
             best_episode=state.best_episode,
             persistence=persistence,
+            analytics_history=state.analytics_history,
         )
         self._attach_checkpointer(
             checkpoint_every=effective_checkpoint_every,
@@ -434,8 +569,18 @@ class EvolutionTrainer:
                 n=self.generations,
             )
         except KeyboardInterrupt:
+            if self.experiment is not None:
+                self.experiment.finish("INTERRUPTED")
+                self._notify_experiment()
             return self._result(interrupted=True)
-
+        except Exception as exc:
+            if self.experiment is not None:
+                self.experiment.fail(exc)
+                self._notify_experiment()
+            raise
+        if self.experiment is not None:
+            self.experiment.finish("COMPLETED")
+            self._notify_experiment()
         return self._result(interrupted=False, returned_best=returned_best)
 
     def _checkpoint_fields(self) -> dict[str, str | None]:

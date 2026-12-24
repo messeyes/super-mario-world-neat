@@ -8,8 +8,20 @@ from ai.config_loader import (
     DEFAULT_NEAT_CONFIG,
     NeatConfigurationError,
     load_neat_config,
+    validate_neat_config,
 )
 from ai.evolution import EvolutionTrainer, TrainingResult
+from ai.experiments import (
+    ExperimentError,
+    compare_experiments,
+    create_experiment,
+    export_comparison,
+    format_comparison,
+    format_experiment_list,
+    list_experiments,
+    load_experiment_or_none,
+    load_or_adopt_experiment,
+)
 from ai.persistence import (
     METADATA_FILENAME,
     ConfigurationMismatchError,
@@ -93,6 +105,42 @@ def build_parser() -> argparse.ArgumentParser:
             "Save a population checkpoint every N completed generations "
             "(defaults to 1, or the saved checkpoint interval on resume)."
         ),
+    )
+    parser.add_argument(
+        "--experiment-name",
+        default=None,
+        help="Human-readable name for a new managed experiment.",
+    )
+    parser.add_argument(
+        "--experiment-dir",
+        default=None,
+        help="Create or resume a managed experiment in this exact directory.",
+    )
+    parser.add_argument(
+        "--experiments-dir",
+        default=None,
+        help=(
+            "Base directory used to organize and list named experiments "
+            "(defaults to checkpoints)."
+        ),
+    )
+    parser.add_argument(
+        "--list-experiments",
+        action="store_true",
+        help="List stored experiments and exit without training.",
+    )
+    parser.add_argument(
+        "--compare-experiments",
+        nargs="+",
+        default=None,
+        metavar="EXPERIMENT",
+        help="Compare two or more experiment IDs, names, or directories.",
+    )
+    parser.add_argument(
+        "--comparison-output",
+        default=None,
+        metavar="PATH",
+        help="Export --compare-experiments results to a .json or .csv file.",
     )
     parser.add_argument(
         "--resume",
@@ -254,6 +302,111 @@ def _play_saved_best(args, game_config) -> int:
     return 0
 
 
+def _experiment_base(args) -> str:
+    if args.experiments_dir is not None:
+        return args.experiments_dir
+    if args.checkpoint_dir is not None:
+        return args.checkpoint_dir
+    return DEFAULT_CHECKPOINT_DIR
+
+
+def _run_experiment_action(args, parser) -> int | None:
+    if args.list_experiments and args.compare_experiments:
+        parser.error("--list-experiments and --compare-experiments cannot be combined")
+    if not args.list_experiments and args.compare_experiments is None:
+        if args.comparison_output is not None:
+            parser.error("--comparison-output requires --compare-experiments")
+        return None
+    if args.resume is not None or args.play_best is not None or args.visual:
+        parser.error("experiment listing and comparison cannot run training or playback")
+    base = _experiment_base(args)
+    if args.list_experiments:
+        summaries = list_experiments(base)
+        print(format_experiment_list(summaries, base), flush=True)
+        return 0
+    comparison = compare_experiments(args.compare_experiments, base)
+    if args.comparison_output is not None:
+        export_comparison(args.comparison_output, comparison)
+    print(format_comparison(comparison), flush=True)
+    return 0
+
+
+def _mark_experiment_failed(experiment, error) -> None:
+    if experiment is None:
+        return
+    try:
+        if experiment.status not in (STATUS_INTERRUPTED, STATUS_FAILED):
+            experiment.fail(error)
+    except Exception:
+        pass
+
+
+def _prepare_new_experiment(args):
+    explicit = args.experiment_dir or args.checkpoint_dir
+    managed = (
+        args.experiment_name is not None
+        or args.experiment_dir is not None
+        or args.experiments_dir is not None
+    )
+    if not managed:
+        checkpoint_dir = args.checkpoint_dir
+        if checkpoint_dir is None:
+            checkpoint_dir = DEFAULT_CHECKPOINT_DIR
+        return None, checkpoint_dir, args.config
+    if args.experiment_dir is not None and args.checkpoint_dir is not None:
+        if Path(args.experiment_dir).resolve() != Path(args.checkpoint_dir).resolve():
+            raise ValueError(
+                "--experiment-dir and --checkpoint-dir must refer to the same directory"
+            )
+    config = load_neat_config(args.config)
+    config = validate_neat_config(config)
+    if explicit is not None:
+        experiment = create_experiment(
+            directory=explicit,
+            name=args.experiment_name,
+            config=config,
+        )
+    else:
+        base = args.experiments_dir or DEFAULT_CHECKPOINT_DIR
+        experiment = create_experiment(
+            base,
+            name=args.experiment_name,
+            config=config,
+        )
+    return experiment, experiment.directory, config
+
+
+def _prepare_resume_experiment(args):
+    resume = Path(args.resume)
+    if not resume.is_file():
+        raise PathNotFoundCheckpoint(f"checkpoint file not found: {resume}")
+    experiment = load_experiment_or_none(resume.parent)
+    if experiment is None:
+        experiment = load_or_adopt_experiment(resume.parent)
+    if args.experiment_dir is not None:
+        if Path(args.experiment_dir).resolve() != resume.parent.resolve():
+            raise ValueError(
+                f"--experiment-dir {args.experiment_dir} does not match resumed "
+                f"checkpoint directory {resume.parent}"
+            )
+    if args.checkpoint_dir is not None:
+        if Path(args.checkpoint_dir).resolve() != resume.parent.resolve():
+            raise ValueError(
+                f"checkpoint directory {args.checkpoint_dir} does not match "
+                f"resume checkpoint directory {resume.parent}"
+            )
+    if args.experiment_name is not None and args.experiment_name != experiment.name:
+        raise ValueError(
+            f"experiment name {args.experiment_name!r} does not match stored "
+            f"experiment name {experiment.name!r}"
+        )
+    return experiment
+
+
+class PathNotFoundCheckpoint(Exception):
+    pass
+
+
 def _print_checkpoint_location(result: TrainingResult) -> None:
     if result.checkpoint_dir:
         print(f"Checkpoint directory: {result.checkpoint_dir}", flush=True)
@@ -265,14 +418,32 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
+    try:
+        action_result = _run_experiment_action(args, parser)
+        if action_result is not None:
+            return action_result
+    except (ExperimentError, TypeError, ValueError) as exc:
+        parser.error(f"experiment error: {exc}")
+
     viewer = None
     game_config = None
     trainer = None
+    experiment = None
     try:
         try:
             if args.play_best is not None:
                 game_config = _load_game_config()
                 return _play_saved_best(args, game_config)
+            training_config = args.config
+            if args.resume is not None:
+                try:
+                    experiment = _prepare_resume_experiment(args)
+                except PathNotFoundCheckpoint as exc:
+                    raise PersistenceError(str(exc)) from exc
+            else:
+                experiment, checkpoint_dir, training_config = (
+                    _prepare_new_experiment(args)
+                )
             if args.visual or args.show_best:
                 game_config = _load_game_config()
             if args.visual:
@@ -294,12 +465,15 @@ def main(argv: Sequence[str] | None = None) -> int:
                 trainer_kwargs["checkpoint_every"] = args.checkpoint_every
             if args.resume is not None:
                 trainer_kwargs["resume"] = args.resume
-            checkpoint_dir = args.checkpoint_dir
-            if args.resume is None and checkpoint_dir is None:
-                checkpoint_dir = DEFAULT_CHECKPOINT_DIR
-            if checkpoint_dir is not None:
-                trainer_kwargs["checkpoint_dir"] = checkpoint_dir
-            trainer = EvolutionTrainer(args.config, **trainer_kwargs)
+                if experiment is not None:
+                    trainer_kwargs["experiment"] = experiment
+                    trainer_kwargs["checkpoint_dir"] = experiment.directory
+            else:
+                if experiment is not None:
+                    trainer_kwargs["experiment"] = experiment
+                if checkpoint_dir is not None:
+                    trainer_kwargs["checkpoint_dir"] = checkpoint_dir
+            trainer = EvolutionTrainer(training_config, **trainer_kwargs)
             result = trainer.run()
         except FileNotFoundError:
             config_label = (
@@ -307,12 +481,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 if args.config is not None
                 else DEFAULT_NEAT_CONFIG
             )
+            _mark_experiment_failed(experiment, FileNotFoundError(config_label))
             parser.error(f"NEAT config file not found: {config_label}")
         except NeatConfigurationError as exc:
+            _mark_experiment_failed(experiment, exc)
             parser.error(f"invalid NEAT configuration: {exc}")
+        except ExperimentError as exc:
+            _mark_experiment_failed(experiment, exc)
+            parser.error(f"experiment error: {exc}")
         except PersistenceError as exc:
+            _mark_experiment_failed(experiment, exc)
             parser.error(f"checkpoint error: {exc}")
         except (TypeError, ValueError) as exc:
+            _mark_experiment_failed(experiment, exc)
             parser.error(f"invalid training configuration: {exc}")
         except KeyboardInterrupt:
             print("Training interrupted by user.", flush=True)
