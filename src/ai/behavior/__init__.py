@@ -1,5 +1,3 @@
-from ai.behavior.analysis import analyze_events, detect_patterns
-from ai.behavior.collector import BehaviorCollector
 from ai.behavior.models import (
     BEHAVIOR_SCHEMA_VERSION,
     EVENT_KINDS,
@@ -25,32 +23,66 @@ from ai.behavior.models import (
     event_to_dict,
     validate_behavior_summary,
 )
+from ai.behavior.collector import BehaviorCollector
+from ai.behavior.analysis import analyze_events, detect_patterns
+from ai.behavior.replay import (
+    DEFAULT_PLAYBACK_SPEEDS,
+    EpisodeReplay,
+    ReplayMarker,
+)
+from ai.behavior.comparison import (
+    COMPARISON_SCHEMA_VERSION,
+    EpisodeComparisonEntry,
+    compare_episode_behaviors,
+    summarize_episode_entry,
+)
+from ai.behavior.reader import (
+    ArtifactEpisodeReference,
+    BehaviorArtifactReader,
+    LoadedBehaviorEpisode,
+    read_episode_artifact,
+    reader_for_experiment,
+    validate_event_order,
+)
 
 __all__ = [
     "BEHAVIOR_SCHEMA_VERSION",
     "EVENT_KINDS",
     "PATTERN_IDS",
+    "COMPARISON_SCHEMA_VERSION",
+    "ArtifactEpisodeReference",
+    "BehaviorArtifactReader",
     "BehaviorCollector",
     "BehaviorPattern",
     "BehaviorThresholds",
+    "DEFAULT_PLAYBACK_SPEEDS",
     "BehaviorValidationError",
     "EnemyEvent",
+    "EpisodeComparisonEntry",
+    "EpisodeReplay",
     "EnemyMetrics",
     "EpisodeBehavior",
     "EpisodeEvent",
     "JumpEvent",
     "JumpMetrics",
+    "LoadedBehaviorEpisode",
     "MovementEvent",
     "MovementMetrics",
     "ObstacleEvent",
+    "ReplayMarker",
     "ObstacleMetrics",
     "analyze_events",
     "behavior_from_dict",
+    "compare_episode_behaviors",
     "behavior_summary_to_dict",
     "behavior_to_dict",
     "coerce_thresholds",
     "detect_patterns",
+    "read_episode_artifact",
+    "reader_for_experiment",
+    "summarize_episode_entry",
     "event_from_dict",
     "event_to_dict",
     "validate_behavior_summary",
+    "validate_event_order",
 ]

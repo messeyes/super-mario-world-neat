@@ -10,6 +10,10 @@ playback, generation/species analytics, managed experiments with comparison,
 and a paged optional visual dashboard. Milestone 2.7 Phase 1 adds opt-in
 deterministic episode behavior events, movement/jump/obstacle/enemy metrics,
 explainable behavior pattern heuristics, and atomic behavior artifacts.
+Phase 2 extends the optional Pygame dashboard with behavioral analytics pages,
+event-driven episode replay, and episode comparison without changing artifact
+formats or headless training.
+
 Distributed training, a web frontend, and SNES emulation are not implemented.
 
 ## Screenshots
@@ -45,15 +49,16 @@ All visuals and audio are original assets generated procedurally by scripts in
 
 ![Best agent playback](docs/screenshots/best_agent.png)
 
-## Current Status — Milestone 2.7 Phase 1
+## Current Status — Milestone 2.7 Phase 2
 
 Stage 1 (core simulation), Stage 1.5 (retro polish and gameplay expansion),
 Milestone 2.1 (observation and action interfaces), Milestone 2.2
 (NEAT-Python integration), Milestone 2.3 (fitness and evolution),
 Milestone 2.4 (visual training and live agent viewer), Milestone 2.5
 (training persistence and resume), Milestone 2.6 (training analytics and
-experiment management), and Milestone 2.7 Phase 1 (agent behavior collection
-and analysis foundation) are complete:
+experiment management), Milestone 2.7 Phase 1 (agent behavior collection and
+analysis foundation), and Milestone 2.7 Phase 2 (behavioral dashboard and
+episode replay) are complete:
 
 - Original pixel art player sprites with idle, walk, run, jump, fall, hurt,
   death, and victory animations; small, big, and fire forms.
@@ -104,7 +109,11 @@ and analysis foundation) are complete:
   `REPETITIVE_JUMPING`, `UNNECESSARY_JUMPING`, and `PROGRESSIVE_MOVEMENT`
   heuristic patterns; versioned summaries in `training.json` and atomic
   per-episode JSON timeline artifacts under `behavior/`.
-- 289 automated tests that run with dummy SDL drivers when rendering is
+- Read-only behavior artifact reader, deterministic event-driven episode replay
+  with timeline navigation and playback controls, multiple-episode comparison
+  with compatibility warnings, and six new dashboard pages (Movement, Jumps,
+  Obstacles, Enemies, Behavior, Comparison) preserving the original five pages.
+- 316 automated tests that run with dummy SDL drivers when rendering is
   exercised; ordinary headless tests never open a window or initialize Pygame.
 
 ## Technologies
@@ -292,6 +301,9 @@ super-mario-world-neat/
 │   │   ├── analytics.py       # Generation, species, diversity, stagnation metrics
 │   │   ├── behavior/          # Optional deterministic behavior events and analysis
 │   │   │   ├── __init__.py    # Public behavior API exports
+│   │   │   ├── reader.py      # Read-only artifact reader and order validation
+│   │   │   ├── replay.py      # Deterministic event-driven replay model
+│   │   │   ├── comparison.py  # Episode comparison with compatibility warnings
 │   │   │   ├── models.py      # Thresholds, events, metrics, patterns, JSON schema
 │   │   │   ├── collector.py   # Public-state episode event collector
 │   │   │   └── analysis.py    # Metrics, serialization, pattern heuristics
@@ -325,7 +337,7 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 289 automated tests
+├── tests/                     # 316 automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
 │   ├── generate_art.py        # Original pixel art generator
@@ -1039,7 +1051,118 @@ typically tens to low hundreds of KB; collecting every genome in a 100-member
 population can add megabytes per generation and gigabytes over long runs.
 Collection is therefore disabled by default and summaries stay small; future
 phases can add retention policies, aggregation, or selective artifact capture.
-No behavior dashboard is implemented in Phase 1.
+Phase 1 artifacts are unchanged by Phase 2; no new artifact fields are required
+for replay or comparison.
+
+### Behavioral dashboard and episode replay (Milestone 2.7 Phase 2)
+
+#### Data and replay fidelity
+
+The behavioral dashboard is intentionally an **event-driven recording
+visualization**, not a full game-world reconstruction. Phase 1 JSON artifacts
+contain recorded movement samples (`step`, `x`, `y`, `vx`, `vy`, direction,
+grounded, running), jump start/release/landing events, obstacle and enemy
+encounter outcomes, and episode termination events. They do not contain level
+geometry snapshots, enemy trajectories, player form/lives, per-step actions, or
+camera state. Replay therefore never invents world geometry, actions, enemy
+positions, or unavailable player state. It displays the recorded trajectory,
+recorded event markers, and exact sampled values; positions are shown only when
+a movement event exists for the current step (step `0` uses recorded
+`start_x`/`start_y` with velocity/direction unavailable). Missing sample steps
+display `POSITION: UNAVAILABLE AT STEP N`. The schematic is clearly labelled as
+schematic-only, deterministic, and requires no NEAT re-evaluation. The original
+artifact is opened read-only and is never rewritten.
+
+`ai.behavior.BehaviorArtifactReader` is the dedicated headless reader. It reads
+`training.json` summaries lazily, validates schema/version and metadata records
+through existing persistence APIs, loads only the selected artifact at a time,
+and reuses `load_episode_behavior`. It additionally validates canonical event
+ordering (nondecreasing step and movement/jump/obstacle/enemy/episode priority
+within a step) and reports missing, corrupt, unsupported-schema, out-of-range,
+or unavailable episodes clearly. Selection flows use metadata summaries to pick
+experiment → generation → genome key without loading other raw timelines; a
+single selected behavior and replay model are cached.
+
+```python
+from ai.behavior import BehaviorArtifactReader, EpisodeReplay
+from ai.config_loader import load_neat_config
+from ai.visualizer.training_viewer import TrainingViewer
+
+reader = BehaviorArtifactReader("checkpoints/behavior-run")
+loaded = reader.load(generation=0, genome_key=1)
+replay = EpisodeReplay(loaded.behavior)
+replay.step_forward()
+replay.select_event(0)
+
+viewer = TrainingViewer(load_neat_config("config/neat.ini"))
+viewer.set_behavior_reader(reader)
+viewer.set_view("movement")
+viewer.open_replay()
+# viewer.replay.play()/pause()/step_forward()/step_backward()/seek()/select_event()
+# viewer.run_replay_loop(max_frames=None) runs the interactive Pygame loop;
+# max_frames is primarily useful for deterministic tests.
+```
+
+#### Dashboard pages and navigation
+
+The original pages remain `OVERVIEW`, `FITNESS`, `SPECIES`, `DIVERSITY`, and
+`EXPERIMENTS`. Phase 2 adds six pages:
+
+| Page | Key | Contents |
+| --- | --- | --- |
+| `MOVEMENT` | `6` | Horizontal displacement/distance, average/max horizontal velocity, moving/idle/backward steps, efficiency, position and velocity by step, direction timeline, moving/idle/backward distribution. |
+| `JUMPS` | `7` | Jump/landed/unlanded counts, average landed duration, max duration, average landed displacement, frequency, releases, jump timeline, duration/displacement distributions, outcomes. Landing is not reclassified as obstacle success. |
+| `OBSTACLES` | `8` | Encounters, passed, collisions, unresolved, pass/collision rates, min/average/max encounter distance, outcome timeline, outcome counts, encounter-distance distribution. Unavailable rates show `-`, never `0`. |
+| `ENEMIES` | `9` | Encounters, confirmed collisions, stomps, damage collisions, no-collision encounters, other interactions, unresolved, minimum distance, confirmed avoidances (`UNAVAILABLE`, preserved `None`), outcome timeline and distance distribution. No-collision is explicitly not treated as intentional avoidance. |
+| `BEHAVIOR` | `0` | All five pattern identifiers with detected/not-detected state, occurrence counts, first occurrence start/end steps, wrapped explanations, supporting metrics, and timeline/pattern limitations clearly marked. |
+| `COMPARISON` | `C` | External/selected episodes side by side for fitness, progress, completion/final state, timesteps, distance, efficiency, idle/backward fractions, jumps/landed fraction, obstacle rates, enemy metrics/confirmed avoidances, detected patterns/counts, seed, max steps, and configuration fingerprint. Missing values show `-`, warnings identify incompatible conditions. |
+
+Navigation preserves the original controls: `TAB`/`RIGHT` and `LEFT` cycle the
+five original analytics pages as before, while `PAGEUP`/`PAGEDOWN` cycle all
+eleven dashboard pages, and keys `1`-`9`, `0`, `C` jump directly to a page.
+Episodes can be selected with `G` (cycle generation), `[`/`]` (cycle genome key),
+`A` (add selected episode to comparison and open it), and `ENTER` (open replay).
+API equivalents are `select_generation`, `select_episode`,
+`cycle_generation`, `cycle_episode`, `add_selected_to_comparison`,
+`select_behavior_experiment`, and `compare_behaviors`.
+
+#### Replay controls, comparison, and performance
+
+Replay key controls are `SPACE` play/pause, `LEFT`/`RIGHT` step backward/forward,
+`UP`/`DOWN` or `TAB` previous/next event marker, `HOME` restart, `+`/`-` speed
+adjustment, and `R` return to analytics. The panel shows current/total steps,
+progress, paused/playing state, speed, recorded position or unavailable state,
+event markers with selected event kind/step/position/metadata, and the recorded
+trajectory schematic. Playing advances steps by elapsed presentation time;
+speed changes presentation pacing only and never alters stored samples, model
+training, or artifact data. The original `ESC`/window-close interruption and
+game pace controls remain intact and keyboard dispatch is handled before window
+speed/pause keys.
+
+`compare_episode_behaviors` accepts `EpisodeComparisonEntry` objects, loaded
+episodes, bare `EpisodeBehavior` values, or mappings. Fitness and progress are
+not stored in Phase 1 behavior artifacts, so they are optional external fields
+and are reported unavailable when absent rather than inferred. Comparisons warn
+when configuration fingerprints, seeds, step limits, or recorded episode lengths
+differ or cannot be confirmed. Required comparison metrics remain available
+directly from behavior metrics, and `enemy_confirmed_avoidances` remains `None`.
+
+Consistent with the optional visualizer boundary, artifact reading, replay
+state transitions, comparison, CLI listing/comparison, and headless training
+never import Pygame. Only `ai.visualizer` imports Pygame. Cached graph data is
+downsampled to bounded pixel-width/sample counts (at most 288 points for
+overview series, 144 for behavior/replay plots, and 64 timeline samples/markers)
+so long episodes remain responsive without loading every artifact or recomputing
+analysis each frame. Artifact reader metadata/reference caches hold summaries
+and file paths, not raw timelines; unused artifact files and retention/pruning
+remain future work. Storage overhead is unchanged from Phase 1 (one JSON event
+timeline per selected episode; no duplicate replay artifact).
+
+Known replay limitations: only recorded coordinates/events can be shown; no
+level/obstacle/enemy geometry animation, player form/lives, camera motion, or
+action reconstruction is claimed. Comparison is limited to available behavior
+metrics plus optional external fitness/progress; it is single-process and does
+not scan raw timelines for unselected episodes.
 
 ### Checkpoints, metadata, and saved best genomes
 
@@ -1252,8 +1375,12 @@ stage progress). The right side shows:
   display only collected values or `-`/`NO ...` placeholders. On resume the
   viewer loads restored history/analytics and experiment identity.
   View switching only redraws the panel; it does not advance simulation steps
-  or affect evaluation/fitness. Other controls (`ESC`, `SPACE`, `+`, `-`)
-  remain unchanged.
+  or affect evaluation/fitness. With behavior collection enabled, pages
+  `6`-`9`, `0`, and `C` show Movement, Jumps, Obstacles, Enemies, Behavior, and
+  Comparison; `G`/`[`/`]` select generation/episode, `ENTER` opens replay, and
+  replay uses `SPACE`, `LEFT`/`RIGHT`, `UP`/`DOWN`/`TAB`, `HOME`, `+`/`-`, and
+  `R` to return. See the Behavioral Dashboard section for exact fidelity and
+  controls. Other controls (`ESC`, `SPACE`, `+`, `-`) remain unchanged.
 
 #### Best-agent visual playback
 
@@ -1445,11 +1572,16 @@ Integration configuration.
    models/collector, movement/jump/obstacle/enemy metrics, explainable pattern
    heuristics, additive summary metadata and atomic per-episode JSON timeline
    artifacts, experiment linkage, legacy compatibility, tests, and docs.
-10. **Milestone 2.7 Phase 2 (future):** behavior dashboard views, retention/
-    pruning, and richer analysis built on the Phase 1 event foundation.
-11. **Stage 3:** evolve additional mechanics and level complexity for training.
-12. **Stage 4:** move the environment closer to the original game.
-13. **Stage 5:** integrate a SNES emulator for memory reading and control.
+10. **Milestone 2.7 Phase 2 (complete):** read-only behavior artifact reader,
+    deterministic event-driven episode replay, movement/jump/obstacle/enemy/
+    behavior/comparison dashboard pages, selection/navigation controls,
+    compatibility-preserving docs/tests, and bounded visualization caches.
+11. **Milestone 2.7 Phase 3 (future):** behavior artifact retention/pruning
+    policies and richer aggregate analysis; full-world replay would require
+    optional additive state snapshots.
+12. **Stage 3:** evolve additional mechanics and level complexity for training.
+13. **Stage 4:** move the environment closer to the original game.
+14. **Stage 5:** integrate a SNES emulator for memory reading and control.
 
 Web frontends, distributed/parallel training, multi-stage automatic training,
 and SNES emulation remain intentionally out of scope for the current milestone.
