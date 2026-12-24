@@ -17,6 +17,14 @@ from typing import Callable
 import neat
 
 from ai.agent_runner import EpisodeResult
+from ai.analytics import (
+    ANALYTICS_SCHEMA_VERSION,
+    AnalyticsValidationError,
+    GenerationAnalytics,
+    analytics_from_dict,
+    analytics_to_dict,
+    apply_analytics_to_stats,
+)
 from ai.config_loader import NeatConfigurationError, validate_neat_config
 
 PROJECT_NAME = "super-mario-world-neat"
@@ -54,6 +62,7 @@ class RestoredTrainingState:
     saved_config: neat.Config
     metadata: dict
     history: list
+    analytics_history: list[GenerationAnalytics]
     best_history: list[dict]
     best_genome: neat.DefaultGenome | None
     best_generation: int | None
@@ -366,14 +375,56 @@ def validate_metadata(data: dict) -> dict:
         raise CheckpointError(
             "invalid training metadata: history must be a list"
         )
-    history = []
-    for item in history_data:
-        parsed = _stats_from_dict(item)
-        history.append(_stats_to_dict(parsed))
+    parsed_history = [_stats_from_dict(item) for item in history_data]
+    history = [_stats_to_dict(parsed) for parsed in parsed_history]
     if [item["generation"] for item in history] != list(range(current_generation)):
         raise CheckpointError(
             "invalid training metadata: history generations must be contiguous"
         )
+
+    analytics_version = data.get("analytics_schema_version", 0)
+    if isinstance(analytics_version, bool) or not isinstance(
+        analytics_version, int
+    ):
+        raise CheckpointError(
+            "invalid training metadata: analytics_schema_version must be an int"
+        )
+    if analytics_version < 0 or analytics_version > ANALYTICS_SCHEMA_VERSION:
+        raise CheckpointError(
+            "unsupported analytics schema version: "
+            f"{analytics_version!r} (supported: {ANALYTICS_SCHEMA_VERSION})"
+        )
+    analytics_data = data.get("analytics_history", [])
+    if not isinstance(analytics_data, list):
+        raise CheckpointError(
+            "invalid training metadata: analytics_history must be a list"
+        )
+    if analytics_version == 0 and analytics_data:
+        raise CheckpointError(
+            "invalid training metadata: analytics_history requires "
+            "analytics_schema_version"
+        )
+    analytics_history = []
+    for item in analytics_data:
+        try:
+            parsed_analytics = analytics_from_dict(item)
+        except AnalyticsValidationError as exc:
+            raise CheckpointError(
+                f"invalid analytics metadata: {exc}"
+            ) from exc
+        if parsed_analytics.generation >= current_generation:
+            raise CheckpointError(
+                "invalid analytics metadata: generation is out of range"
+            )
+        if (
+            analytics_history
+            and parsed_analytics.generation
+            <= analytics_history[-1]["generation"]
+        ):
+            raise CheckpointError(
+                "invalid analytics metadata: analytics generations must increase"
+            )
+        analytics_history.append(analytics_to_dict(parsed_analytics))
 
     best_data = data.get("best_history")
     if not isinstance(best_data, list):
@@ -447,6 +498,8 @@ def validate_metadata(data: dict) -> dict:
         "checkpoint_every": data.get("checkpoint_every"),
         "current_generation": current_generation,
         "history": history,
+        "analytics_schema_version": analytics_version,
+        "analytics_history": analytics_history,
         "best_history": best_history,
         "best_genome": best_genome,
         "best_fitness": data.get("best_fitness"),
@@ -528,10 +581,12 @@ class TrainingPersistence:
         max_steps: int,
         checkpoint_every: int = 1,
         history=None,
+        analytics_history=None,
         best_history=None,
         current_generation: int = 0,
         latest_checkpoint: str | None = None,
         checkpoint_created_at: str | None = None,
+        experiment=None,
     ):
         self.directory = Path(directory)
         try:
@@ -548,10 +603,12 @@ class TrainingPersistence:
         self.max_steps = max_steps
         self.checkpoint_every = checkpoint_every
         self.history = list(history or ())
+        self.analytics_history = list(analytics_history or ())
         self.best_history = [dict(item) for item in (best_history or ())]
         self.current_generation = current_generation
         self.latest_checkpoint = latest_checkpoint
         self.checkpoint_created_at = checkpoint_created_at
+        self.experiment = experiment
 
     def metadata(self) -> dict:
         best_record = self.best_history[-1] if self.best_history else None
@@ -565,6 +622,10 @@ class TrainingPersistence:
             "checkpoint_every": self.checkpoint_every,
             "current_generation": self.current_generation,
             "history": [_stats_to_dict(item) for item in self.history],
+            "analytics_schema_version": ANALYTICS_SCHEMA_VERSION,
+            "analytics_history": [
+                analytics_to_dict(item) for item in self.analytics_history
+            ],
             "best_history": [dict(item) for item in self.best_history],
             "best_genome": dict(best_record) if best_record else None,
             "best_fitness": (
@@ -603,12 +664,25 @@ class TrainingPersistence:
         best_generation: int | None,
         best_fitness: float | None,
         best_episode: EpisodeResult | None,
+        analytics: GenerationAnalytics | None = None,
     ) -> None:
+        if analytics is None:
+            analytics = getattr(stats, "analytics", None)
+        if analytics is not None and not isinstance(analytics, GenerationAnalytics):
+            raise CheckpointError("invalid analytics record for completed generation")
         self.history = [
             item for item in self.history if item.generation != stats.generation
         ]
         self.history.append(stats)
         self.history.sort(key=lambda item: item.generation)
+        self.analytics_history = [
+            item
+            for item in self.analytics_history
+            if item.generation != stats.generation
+        ]
+        if analytics is not None:
+            self.analytics_history.append(analytics)
+            self.analytics_history.sort(key=lambda item: item.generation)
         self.current_generation = stats.generation + 1
 
         if best_genome is not None and best_fitness is not None:
@@ -636,6 +710,16 @@ class TrainingPersistence:
                     }
                 )
         self.write_metadata()
+        if self.experiment is not None:
+            self.experiment.record_generation(
+                stats,
+                analytics=analytics,
+                current_generation=self.current_generation,
+                best_record=(
+                    dict(self.best_history[-1]) if self.best_history else None
+                ),
+                latest_checkpoint=self.latest_checkpoint,
+            )
 
     def note_checkpoint(self, path: str | Path, generation: int) -> None:
         checkpoint_path = Path(path)
@@ -645,6 +729,8 @@ class TrainingPersistence:
         else:
             self.checkpoint_created_at = _utc_now()
         self.write_metadata()
+        if self.experiment is not None:
+            self.experiment.note_checkpoint(checkpoint_path)
 
 
 class AtomicCheckpointer(neat.Checkpointer):
@@ -777,13 +863,23 @@ def restore_training_state(
             f"generation {generation}"
         )
 
-    history = [
-        stats
-        for stats in (
-            _stats_from_dict(item) for item in metadata["history"]
-        )
-        if stats.generation < generation
-    ]
+    analytics_history = []
+    for item in metadata.get("analytics_history", []):
+        parsed = analytics_from_dict(item)
+        if parsed.generation < generation:
+            analytics_history.append(parsed)
+    analytics_by_generation = {
+        item.generation: item for item in analytics_history
+    }
+    history = []
+    for raw_stats in metadata["history"]:
+        stats = _stats_from_dict(raw_stats)
+        if stats.generation < generation:
+            history.append(
+                apply_analytics_to_stats(
+                    stats, analytics_by_generation.get(stats.generation)
+                )
+            )
     best_history = [
         dict(item)
         for item in metadata["best_history"]
@@ -815,6 +911,7 @@ def restore_training_state(
         saved_config=saved_config,
         metadata=metadata,
         history=history,
+        analytics_history=analytics_history,
         best_history=best_history,
         best_genome=best_genome,
         best_generation=(
