@@ -15,6 +15,7 @@ from ai.behavior import (
     read_episode_artifact,
 )
 from ai.evolution import GenerationStats
+from ai.visualizer.translations import DEFAULT_LOCALE, get_translations
 from ai.visualizer.typography import (
     DASHBOARD_PANEL_WIDTH,
     DEFAULT_TYPOGRAPHY as TYPE,
@@ -58,11 +59,15 @@ class TrainingViewer:
         fps: int = 60,
         render_every: int = 1,
         window: VisualWindow | None = None,
+        locale: str | None = DEFAULT_LOCALE,
     ):
         if isinstance(render_every, bool) or not isinstance(render_every, int):
             raise TypeError("render_every must be an int")
         if render_every <= 0:
             raise ValueError("render_every must be positive")
+        self._translations = get_translations(locale)
+        self.locale = self._translations.LOCALE
+        self._t = self._translations.CATALOG
         self.config = config
         self.render_every = render_every
         self.window = (
@@ -71,7 +76,7 @@ class TrainingViewer:
             else VisualWindow(
                 config,
                 fps=fps,
-                title="Super Mario World NEAT - Training",
+                title=self._t["common"]["window_title"],
                 panel_width=DASHBOARD_PANEL_WIDTH,
             )
         )
@@ -144,6 +149,47 @@ class TrainingViewer:
     @property
     def dashboard_views(self) -> tuple[str, ...]:
         return DASHBOARD_VIEWS
+
+    def _tr(self, section: str, key: str, **values) -> str:
+        text = self._t[section][key]
+        return text.format(**values) if values else text
+
+    def _view_label(self) -> str:
+        return str(self._t["views"][self.view]).upper()
+
+    def _axis(self, key: str) -> str:
+        return self._tr("axes", key)
+
+    def _state_text(self, value) -> str:
+        return self._translations.state_label(value)
+
+    def _status_text(self, value) -> str:
+        return self._translations.status_label(value)
+
+    def _direction_text(self, value) -> str:
+        if value is None:
+            return "-"
+        text = str(value).lower()
+        return self._t["directions"].get(text, str(value).upper())
+
+    def _bool_text(self, value: bool) -> str:
+        return self._tr("common", "yes") if value else self._tr("common", "no")
+
+    def _unavailable_or(self, value, *, digits: int = 4) -> str:
+        if value is None:
+            return self._tr("common", "unavailable")
+        return self._value(value, digits)
+
+    def _pattern_explanation(self, pattern) -> str:
+        return self._translations.pattern_explanation(
+            pattern.identifier, pattern, self.loaded_behavior
+        )
+
+    def _stagnation_warnings(self, analytics) -> list[str]:
+        return self._translations.stagnation_warnings(analytics)
+
+    def _localized_comparison_warnings(self, warnings) -> list[str]:
+        return self._translations.comparison_warnings(warnings)
 
     def handle_dashboard_key(self, key: int) -> bool:
         if self.replay_active:
@@ -451,7 +497,7 @@ class TrainingViewer:
             "label": (
                 f"{loaded.experiment_dir.name}:g{loaded.generation}:k{loaded.genome_key}"
                 if loaded is not None
-                else "selected episode"
+                else self._tr("common", "selected_episode")
             ),
             "movement": movement,
             "jumps": jumps,
@@ -845,7 +891,7 @@ class TrainingViewer:
         renderer = self.window.renderer
         renderer._overlay(130)
         renderer._text(
-            "PAUSED",
+            self._tr("common", "paused"),
             renderer.width // 2,
             220,
             GOLD,
@@ -853,7 +899,7 @@ class TrainingViewer:
             center=True,
         )
         renderer._text(
-            "SPACE: RESUME",
+            self._tr("common", "space_resume"),
             renderer.width // 2,
             280,
             CREAM,
@@ -861,7 +907,7 @@ class TrainingViewer:
             center=True,
         )
         renderer._text(
-            "ESC: STOP  +/-: SPEED",
+            self._tr("common", "esc_stop_speed"),
             renderer.width // 2,
             310,
             CYAN,
@@ -879,21 +925,27 @@ class TrainingViewer:
             self._draw_replay_panel()
             return
         self._text(
-            "VISUAL TRAINING",
+            self._tr("common", "title"),
             self.content_x,
             self.panel_rect.y + 4,
             GOLD,
             scale=TYPE.title_scale,
         )
         if self.view in VIEWS:
-            badge = (
-                f"VIEW {self.view_index + 1}/{len(VIEWS)}: "
-                f"{self.view.upper()}"
+            badge = self._tr(
+                "navigation",
+                "legacy_badge",
+                index=self.view_index + 1,
+                total=len(VIEWS),
+                view=self._view_label(),
             )
         else:
-            badge = (
-                f"VIEW {self.view_index + 1}/{len(DASHBOARD_VIEWS)}: "
-                f"{self.view.upper()}"
+            badge = self._tr(
+                "navigation",
+                "all_badge",
+                index=self.view_index + 1,
+                total=len(DASHBOARD_VIEWS),
+                view=self._view_label(),
             )
         self._right_text(badge, self.panel_rect.y + 10, CYAN, TYPE.annotation_scale)
         if self.view == "overview":
@@ -919,8 +971,8 @@ class TrainingViewer:
         else:
             self._draw_comparison_view()
         footer_lines = (
-            "TAB/ARROWS: PAGE | PGUP/PGDN: ALL | 1-9,0,C: VIEW",
-            "G: GEN | [ ]: EPISODE | ENTER: REPLAY | A: COMPARE",
+            self._tr("navigation", "footer_page"),
+            self._tr("navigation", "footer_actions"),
         )
         for index, footer in enumerate(footer_lines):
             self._text(
@@ -1025,69 +1077,77 @@ class TrainingViewer:
         y_label: str | None = None,
         legend=(),
     ) -> tuple[int, int, int, int]:
-        left, right, y = self._draw_card(rect, None)
+        left, right, _ = self._draw_card(rect, None)
         inner_width = right - left
-        title_width = self._text_width(title, TYPE.heading_scale)
+        line_step = 17
+        title_lines = self._wrap_pixels(
+            title, inner_width, TYPE.heading_scale
+        ) or [title]
         hint = (
             f"(X:{x_label} Y:{y_label})"
             if x_label is not None and y_label is not None
             else None
         )
-        display_title = title
         hint_second_line = False
-        if hint is not None:
-            if (
-                title_width
-                + self._text_width(' ' + hint, TYPE.heading_scale)
-                <= inner_width
-            ):
-                display_title = f"{title} {hint}"
-            else:
-                hint_second_line = True
-        self._text(
-            display_title,
-            left,
-            rect.y + 5,
-            GOLD,
-            scale=TYPE.heading_scale,
-        )
-        self.title_width = self._text_width(display_title, TYPE.heading_scale)
+        if (
+            hint is not None
+            and len(title_lines) == 1
+            and self._text_width(title_lines[0] + " " + hint, TYPE.heading_scale)
+            <= inner_width
+        ):
+            title_lines[0] = title_lines[0] + " " + hint
+        elif hint is not None:
+            hint_second_line = True
+        for index, line in enumerate(title_lines):
+            self._text(
+                self._fit_text(line, inner_width, TYPE.heading_scale),
+                left,
+                rect.y + 5 + index * line_step,
+                GOLD,
+                scale=TYPE.heading_scale,
+            )
+        next_line_index = len(title_lines)
+        if hint_second_line and hint is not None:
+            self._text(
+                self._fit_text(hint, inner_width, TYPE.annotation_scale),
+                left,
+                rect.y + 5 + next_line_index * line_step,
+                CREAM,
+                scale=TYPE.annotation_scale,
+            )
+            next_line_index += 1
         legend_width = 0
         for _, _, label in legend:
             legend_width += 10 + self._text_width(label, TYPE.annotation_scale) + 12
-        legend_second_line = False
-        legend_line_y = rect.y + 5
         if legend:
-            if self.title_width + legend_width + 8 <= inner_width:
+            if (
+                len(title_lines) == 1
+                and self._text_width(title_lines[0], TYPE.heading_scale)
+                + legend_width
+                + 8
+                <= inner_width
+            ):
                 x = right - legend_width + 12
+                legend_y = rect.y + 5
             else:
-                legend_second_line = True
-                legend_line_y = rect.y + 22
+                legend_y = rect.y + 5 + next_line_index * line_step
                 x = left
+                next_line_index += 1
             for _, color, label in legend:
                 pygame.draw.rect(
                     self.window.renderer.screen,
                     color,
-                    (x, legend_line_y + 5, 8, 8),
+                    (x, legend_y + 5, 8, 8),
                 )
                 self._text(
                     label,
                     x + 10,
-                    legend_line_y,
+                    legend_y,
                     color,
                     scale=TYPE.annotation_scale,
                 )
                 x += 10 + self._text_width(label, TYPE.annotation_scale) + 12
-        extra_line = legend_second_line or hint_second_line
-        if hint_second_line and not legend_second_line:
-            self._text(
-                hint,
-                left,
-                rect.y + 22,
-                CREAM,
-                scale=TYPE.annotation_scale,
-            )
-        plot_y = rect.y + 26 + (22 if extra_line else 0)
+        plot_y = rect.y + 5 + next_line_index * line_step + 4
         plot = pygame.Rect(
             rect.x + 64,
             plot_y,
@@ -1219,11 +1279,16 @@ class TrainingViewer:
         series,
         *,
         x_values=None,
-        x_label="STEP",
-        y_label="VALUE",
-        empty_label="NO HISTORY YET",
+        x_label: str | None = None,
+        y_label: str | None = None,
+        empty_label: str | None = None,
         max_value=None,
     ) -> None:
+        x_label = self._axis("step") if x_label is None else x_label
+        y_label = self._axis("value") if y_label is None else y_label
+        empty_label = (
+            self._tr("common", "no_history") if empty_label is None else empty_label
+        )
         series = tuple(series)
         legend = tuple(
             (values, color, label) for values, color, label in series if label
@@ -1309,10 +1374,17 @@ class TrainingViewer:
         values,
         *,
         color=GOLD,
-        x_label="INDEX",
-        y_label="VALUE",
-        empty_label="NO RECORDED DATA",
+        x_label: str | None = None,
+        y_label: str | None = None,
+        empty_label: str | None = None,
     ) -> None:
+        x_label = self._axis("index") if x_label is None else x_label
+        y_label = self._axis("value") if y_label is None else y_label
+        empty_label = (
+            self._tr("common", "no_recorded_data")
+            if empty_label is None
+            else empty_label
+        )
         values = [float(value) for value in values]
         px, py, pw, ph = self._chart_header(
             rect, title, x_label=x_label, y_label=y_label
@@ -1371,11 +1443,15 @@ class TrainingViewer:
         *,
         color_for,
         total_steps: int,
-        x_label="STEP",
-        empty_label="NO EVENTS RECORDED",
+        x_label: str | None = None,
+        empty_label: str | None = None,
     ) -> None:
+        x_label = self._axis("step") if x_label is None else x_label
+        empty_label = (
+            self._tr("common", "no_events") if empty_label is None else empty_label
+        )
         px, py, pw, ph = self._chart_header(
-            rect, title, x_label=x_label, y_label="EVENT"
+            rect, title, x_label=x_label, y_label=self._axis("event")
         )
         plot = pygame.Rect(px, py, pw, ph)
         renderer = self.window.renderer
@@ -1419,64 +1495,86 @@ class TrainingViewer:
 
     def _draw_overview_view(self) -> None:
         left_x = self.content_x
-        col_gap = 6
-        col_width = (self.content_width - col_gap) // 2
-        right_x = left_x + col_width + col_gap
         top = TYPE.content_y
-        agent_card = pygame.Rect(left_x, top, col_width, 122)
-        training_card = pygame.Rect(right_x, top, col_width, 122)
-        status_card = pygame.Rect(left_x, top + 128, col_width, 112)
-        generation_card = pygame.Rect(right_x, top + 128, col_width, 112)
+        card_gap = 2
+        agent_width = 310
+        training_x = left_x + agent_width + card_gap
+        training_width = self.content_width - agent_width - card_gap
+        status_width = 280
+        generation_x = left_x + status_width + card_gap
+        generation_width = self.content_width - status_width - card_gap
+        agent_card = pygame.Rect(left_x, top, agent_width, 122)
+        training_card = pygame.Rect(training_x, top, training_width, 122)
+        status_card = pygame.Rect(left_x, top + 128, status_width, 112)
+        generation_card = pygame.Rect(
+            generation_x, top + 128, generation_width, 112
+        )
 
         genome = (
             "-" if self.current_genome_key is None else str(self.current_genome_key)
         )
         fitness = (
-            "CALCULATING"
+            self._tr("common", "calculating")
             if self.current_calculating
             else self._format_float(self.current_fitness)
         )
         steps_total = str(self.current_max_steps) if self.current_max_steps else "-"
         self._draw_metric_card(
             agent_card,
-            "CURRENT AGENT",
+            self._tr("overview", "current_agent"),
             (
-                ("GENOME", genome, GOLD),
-                ("FITNESS", fitness, GOLD),
+                (self._tr("overview", "genome"), genome, GOLD),
+                (self._tr("overview", "fitness"), fitness, GOLD),
                 (
-                    "PROGRESS",
+                    self._tr("overview", "progress"),
                     self._format_progress(self.current_progress),
                     GREEN,
                 ),
-                ("STEPS", f"{self.current_timesteps}/{steps_total}", CREAM),
-                ("DISTANCE", f"{self.current_distance:.2f}", CYAN),
-                ("PLAYER STATE", self.current_player_state, GREEN),
+                (self._tr("overview", "steps"), f"{self.current_timesteps}/{steps_total}", CREAM),
+                (self._tr("overview", "distance"), f"{self.current_distance:.2f}", CYAN),
+                (
+                    self._tr("overview", "player_state"),
+                    self._state_text(self.current_player_state),
+                    GREEN,
+                ),
             ),
         )
         generation = "-" if self.generation is None else str(self.generation)
         total = "-" if not self.total_genomes else str(self.total_genomes)
         self._draw_metric_card(
             training_card,
-            "TRAINING",
+            self._tr("overview", "training"),
             (
-                ("GENERATION", generation, GOLD),
-                ("TOTAL GENERATIONS", self._display_total_generations(), CREAM),
-                ("POPULATION", total, CREAM),
-                ("EVALUATED", self.evaluated, CREAM),
+                (self._tr("overview", "generation"), generation, GOLD),
+                (
+                    self._tr("overview", "total_generations"),
+                    self._display_total_generations(),
+                    CREAM,
+                ),
+                (self._tr("overview", "population"), total, CREAM),
+                (self._tr("overview", "evaluated"), self.evaluated, CREAM),
             ),
         )
         duration = (
-            f"{self.current_timesteps} STEPS"
+            self._tr("overview", "duration_steps", steps=self.current_timesteps)
             if self.current_timesteps
             else "-"
         )
         self._draw_metric_card(
             status_card,
-            "EPISODE STATUS",
+            self._tr("overview", "episode_status"),
             (
-                ("STATUS", "DEAD" if self.current_died else "ALIVE", RED if self.current_died else GREEN),
-                ("COMPLETED", "YES" if self.current_completed else "NO", GREEN if self.current_completed else CREAM),
-                ("DURATION", duration, CREAM),
+                (
+                    self._tr("overview", "status"),
+                    self._tr("common", "dead") if self.current_died else self._tr("common", "alive"),
+                    RED if self.current_died else GREEN,
+                ),
+                (
+                    self._tr("overview", "completed"),
+                    self._bool_text(self.current_completed),
+                    GREEN if self.current_completed else CREAM,
+                ),
+                (self._tr("overview", "duration"), duration, CREAM),
             ),
         )
         completion = (
@@ -1484,13 +1582,25 @@ class TrainingViewer:
         )
         self._draw_metric_card(
             generation_card,
-            "GENERATION STATISTICS",
+            self._tr("overview", "generation_statistics"),
             (
-                ("BEST FITNESS", self._format_float(self.best_fitness), GOLD),
-                ("MEAN FITNESS", self._format_float(self.mean_fitness), CYAN),
-                ("BEST PROGRESS", self._format_progress(self.best_progress), GREEN),
-                ("COMPLETION", completion, GREEN),
-                ("SPECIES COUNT", self.species_count, CREAM),
+                (
+                    self._tr("overview", "best_fitness"),
+                    self._format_float(self.best_fitness),
+                    GOLD,
+                ),
+                (
+                    self._tr("overview", "mean_fitness"),
+                    self._format_float(self.mean_fitness),
+                    CYAN,
+                ),
+                (
+                    self._tr("overview", "best_progress"),
+                    self._format_progress(self.best_progress),
+                    GREEN,
+                ),
+                (self._tr("overview", "completion"), completion, GREEN),
+                (self._tr("overview", "species_count"), self.species_count, CREAM),
             ),
         )
         chart_y = top + 128 + 112 + 6
@@ -1498,19 +1608,27 @@ class TrainingViewer:
         generations = [item.generation for item in self.history]
         self._draw_line_chart_card(
             pygame.Rect(left_x, chart_y, self.content_width, chart_height),
-            "FITNESS & PROGRESS HISTORY",
+            self._tr("overview", "history_chart"),
             (
-                ([item.best_fitness for item in self.history], GOLD, "BEST"),
-                ([item.mean_fitness for item in self.history], CYAN, "MEAN"),
+                (
+                    [item.best_fitness for item in self.history],
+                    GOLD,
+                    self._tr("overview", "legend_best"),
+                ),
+                (
+                    [item.mean_fitness for item in self.history],
+                    CYAN,
+                    self._tr("overview", "legend_mean"),
+                ),
                 (
                     [item.best_progress * 100.0 for item in self.history],
                     GREEN,
-                    "PROGRESS%",
+                    self._tr("overview", "legend_progress"),
                 ),
             ),
             x_values=generations if generations else None,
-            x_label="GEN",
-            y_label="VALUE",
+            x_label=self._axis("gen"),
+            y_label=self._axis("value"),
         )
 
     def _draw_fitness_view(self) -> None:
@@ -1524,22 +1642,50 @@ class TrainingViewer:
         summary = pygame.Rect(self.content_x, TYPE.content_y, self.content_width, 96)
         self._draw_metric_card(
             summary,
-            "FITNESS SUMMARY",
+            self._tr("fitness", "summary"),
             (
-                ("GENERATION", "-" if self.generation is None else self.generation, CREAM),
-                ("BEST", self._format_float(None if last is None else last.best_fitness), GOLD),
-                ("MEAN", self._format_float(None if last is None else last.mean_fitness), CYAN),
-                ("MIN", self._format_float(None if last is None else last.min_fitness), CREAM),
+                (
+                    self._tr("fitness", "generation"),
+                    "-" if self.generation is None else self.generation,
+                    CREAM,
+                ),
+                (
+                    self._tr("fitness", "best"),
+                    self._format_float(None if last is None else last.best_fitness),
+                    GOLD,
+                ),
+                (
+                    self._tr("fitness", "mean"),
+                    self._format_float(None if last is None else last.mean_fitness),
+                    CYAN,
+                ),
+                (
+                    self._tr("fitness", "minimum"),
+                    self._format_float(None if last is None else last.min_fitness),
+                    CREAM,
+                ),
             ),
         )
         trends = pygame.Rect(self.content_x, TYPE.content_y + 102, self.content_width, 78)
         self._draw_metric_card(
             trends,
-            "TRENDS & COMPLETION",
+            self._tr("fitness", "trends"),
             (
-                ("STD DEV", self._format_float(getattr(last, "fitness_stddev", None)), CREAM),
-                ("IMPROVEMENT", self._format_float(improvement), GREEN if improvement is not None and improvement > 0 else CREAM),
-                ("COMPLETION RATE", self._format_progress(self._completion_rate()), GREEN),
+                (
+                    self._tr("fitness", "std_dev"),
+                    self._format_float(getattr(last, "fitness_stddev", None)),
+                    CREAM,
+                ),
+                (
+                    self._tr("fitness", "improvement"),
+                    self._format_float(improvement),
+                    GREEN if improvement is not None and improvement > 0 else CREAM,
+                ),
+                (
+                    self._tr("fitness", "completion_rate"),
+                    self._format_progress(self._completion_rate()),
+                    GREEN,
+                ),
             ),
         )
         chart_y = TYPE.content_y + 186
@@ -1551,15 +1697,27 @@ class TrainingViewer:
                 self.content_width,
                 max(72, self.content_bottom - chart_y),
             ),
-            "FITNESS BY GENERATION",
+            self._tr("fitness", "chart_title"),
             (
-                ([item.best_fitness for item in self.history], GOLD, "BEST"),
-                ([item.mean_fitness for item in self.history], CYAN, "MEAN"),
-                ([item.min_fitness for item in self.history], RED, "MIN"),
+                (
+                    [item.best_fitness for item in self.history],
+                    GOLD,
+                    self._tr("fitness", "legend_best"),
+                ),
+                (
+                    [item.mean_fitness for item in self.history],
+                    CYAN,
+                    self._tr("fitness", "legend_mean"),
+                ),
+                (
+                    [item.min_fitness for item in self.history],
+                    RED,
+                    self._tr("fitness", "legend_min"),
+                ),
             ),
             x_values=generations if generations else None,
-            x_label="GEN",
-            y_label="FITNESS",
+            x_label=self._axis("gen"),
+            y_label=self._axis("fitness"),
         )
 
     def _draw_species_view(self) -> None:
@@ -1568,14 +1726,26 @@ class TrainingViewer:
         summary = pygame.Rect(self.content_x, TYPE.content_y, self.content_width, 112)
         self._draw_metric_card(
             summary,
-            "SPECIES SUMMARY",
+            self._tr("species", "summary"),
             (
-                ("SPECIES COUNT", self.species_count, GOLD),
-                ("LARGEST", "-" if species is None or species.largest_size is None else species.largest_size, CREAM),
-                ("SMALLEST", "-" if species is None or species.smallest_size is None else species.smallest_size, CREAM),
-                ("AVERAGE SIZE", self._format_float(None if species is None else species.average_size), CYAN),
+                (self._tr("species", "species_count"), self.species_count, GOLD),
                 (
-                    "APPEARING/DISAPPEARED",
+                    self._tr("species", "largest"),
+                    "-" if species is None or species.largest_size is None else species.largest_size,
+                    CREAM,
+                ),
+                (
+                    self._tr("species", "smallest"),
+                    "-" if species is None or species.smallest_size is None else species.smallest_size,
+                    CREAM,
+                ),
+                (
+                    self._tr("species", "average_size"),
+                    self._format_float(None if species is None else species.average_size),
+                    CYAN,
+                ),
+                (
+                    self._tr("species", "appearing_disappeared"),
                     "-" if species is None else f"{species.new_species_count}/{species.disappeared_species_count}",
                     GREEN,
                 ),
@@ -1588,31 +1758,56 @@ class TrainingViewer:
         generations = [item.generation for item in self.history]
         self._draw_line_chart_card(
             pygame.Rect(self.content_x, chart_y, self.content_width, chart_height),
-            "SPECIES COUNT HISTORY",
-            (([item.species_count for item in self.history], GOLD, "SPECIES"),),
+            self._tr("species", "chart_title"),
+            (
+                (
+                    [item.species_count for item in self.history],
+                    GOLD,
+                    self._tr("species", "legend_species"),
+                ),
+            ),
             x_values=generations if generations else None,
-            x_label="GEN",
-            y_label="SPECIES",
+            x_label=self._axis("gen"),
+            y_label=self._axis("species"),
         )
         latest = pygame.Rect(self.content_x, latest_y, self.content_width, latest_height)
         if species is None or not species.species:
-            left, right, content_y = self._draw_card(latest, "LATEST SPECIES")
+            left, right, content_y = self._draw_card(
+                latest, self._tr("species", "latest")
+            )
             self._text(
-                "NO SPECIES ANALYTICS YET",
+                self._tr("common", "no_species_analytics"),
                 left,
                 content_y + 2,
                 CYAN,
                 scale=TYPE.annotation_scale,
             )
             return
-        left, right, content_y = self._draw_card(latest, "LATEST SPECIES")
+        left, right, content_y = self._draw_card(
+            latest, self._tr("species", "latest")
+        )
         row_y = content_y + 2
         for item in species.species[:8]:
-            text = (
-                f"ID {item.id}: SIZE {item.population_size} "
-                f"BEST {self._format_float(item.best_fitness)} "
-                f"AGE {self._empty_dash(item.age_generations)} "
-                f"STAG {self._empty_dash(item.stagnation_generations)}"
+            text = " ".join(
+                (
+                    self._tr("species", "row_id", id=item.id),
+                    self._tr("species", "row_size", value=item.population_size),
+                    self._tr(
+                        "species",
+                        "row_best",
+                        value=self._format_float(item.best_fitness),
+                    ),
+                    self._tr(
+                        "species",
+                        "row_age",
+                        value=self._empty_dash(item.age_generations),
+                    ),
+                    self._tr(
+                        "species",
+                        "row_stagnation",
+                        value=self._empty_dash(item.stagnation_generations),
+                    ),
+                )
             )
             self._metric_text(
                 self._fit_text(text, right - left),
@@ -1638,18 +1833,26 @@ class TrainingViewer:
         )
         self._draw_metric_card(
             left_rect,
-            "COMPLEXITY SUMMARY",
+            self._tr("diversity", "complexity_summary"),
             (
-                ("AVG NODES", self._format_float(None if complexity is None else complexity.average_node_count), GOLD),
-                ("AVG CONNECTIONS", self._format_float(None if complexity is None else complexity.average_connection_count), CYAN),
                 (
-                    "NODE RANGE",
+                    self._tr("diversity", "avg_nodes"),
+                    self._format_float(None if complexity is None else complexity.average_node_count),
+                    GOLD,
+                ),
+                (
+                    self._tr("diversity", "avg_connections"),
+                    self._format_float(None if complexity is None else complexity.average_connection_count),
+                    CYAN,
+                ),
+                (
+                    self._tr("diversity", "node_range"),
                     f"{self._empty_dash(None if complexity is None else complexity.minimum_node_count)}-"
                     f"{self._empty_dash(None if complexity is None else complexity.maximum_node_count)}",
                     CREAM,
                 ),
                 (
-                    "CONNECTION RANGE",
+                    self._tr("diversity", "connection_range"),
                     f"{self._empty_dash(None if complexity is None else complexity.minimum_connection_count)}-"
                     f"{self._empty_dash(None if complexity is None else complexity.maximum_connection_count)}",
                     CREAM,
@@ -1658,59 +1861,59 @@ class TrainingViewer:
         )
         self._draw_metric_card(
             right_rect,
-            "STRUCTURAL DIVERSITY",
+            self._tr("diversity", "structural_diversity"),
             (
                 (
-                    "DISTINCT STRUCTURES",
+                    self._tr("diversity", "distinct_structures"),
                     self._empty_dash(None if diversity is None else diversity.distinct_structure_count),
                     GREEN,
                 ),
                 (
-                    "STRUCTURE RATIO",
+                    self._tr("diversity", "structure_ratio"),
                     self._format_float(None if diversity is None else diversity.structure_diversity_ratio),
                     CYAN,
                 ),
                 (
-                    "SPECIES SIZE ENTROPY",
+                    self._tr("diversity", "species_entropy"),
                     self._format_float(None if diversity is None else diversity.species_size_entropy),
                     CREAM,
                 ),
             ),
         )
-        warning_height = 78
+        warning_height = 112
         warning_y = self.content_bottom - warning_height
         chart_y = TYPE.content_y + 102
         chart_height = max(72, warning_y - chart_y - 6)
         generations = [item.generation for item in self.history]
         self._draw_line_chart_card(
             pygame.Rect(self.content_x, chart_y, self.content_width, chart_height),
-            "COMPLEXITY HISTORY",
+            self._tr("diversity", "chart_title"),
             (
                 (
                     [self._metric(item, "avg_node_count") for item in self.history],
                     GOLD,
-                    "NODES",
+                    self._tr("diversity", "legend_nodes"),
                 ),
                 (
                     [self._metric(item, "avg_connection_count") for item in self.history],
                     CYAN,
-                    "CONNECTIONS",
+                    self._tr("diversity", "legend_connections"),
                 ),
             ),
             x_values=generations if generations else None,
-            x_label="GEN",
-            y_label="AVG COMPLEXITY",
+            x_label=self._axis("gen"),
+            y_label=self._axis("avg_complexity"),
         )
         warning_rect = pygame.Rect(
             self.content_x, warning_y, self.content_width, warning_height
         )
         left, right, content_y = self._draw_card(
-            warning_rect, "STAGNATION OBSERVATIONS"
+            warning_rect, self._tr("diversity", "stagnation")
         )
-        warnings = analytics.stagnation.warnings if analytics is not None else ()
+        warnings = self._stagnation_warnings(analytics)
         if not warnings:
             self._text(
-                "NO ANALYTICS WARNINGS",
+                self._tr("common", "no_analytics_warnings"),
                 left,
                 content_y + 2,
                 GREEN,
@@ -1719,9 +1922,11 @@ class TrainingViewer:
             return
         lines = self._wrap_pixels(
             " ".join(warnings), right - left, TYPE.annotation_scale
-        )[:3]
+        )
         y = content_y + 2
         for line in lines:
+            if y > warning_rect.bottom - 16:
+                break
             self._text(line, left, y, GOLD, scale=TYPE.annotation_scale)
             y += 15
 
@@ -1729,16 +1934,18 @@ class TrainingViewer:
         record = self.experiment_record
         if not record:
             card = pygame.Rect(self.content_x, TYPE.content_y, self.content_width, 110)
-            left, right, content_y = self._draw_card(card, "EXPERIMENT METADATA")
+            left, right, content_y = self._draw_card(
+                card, self._tr("experiments", "metadata_card")
+            )
             self._text(
-                "NO EXPERIMENT METADATA",
+                self._tr("common", "no_experiment_metadata"),
                 left,
                 content_y + 2,
                 CYAN,
                 scale=TYPE.annotation_scale,
             )
             self._text(
-                "LEGACY TRAINING SESSION",
+                self._tr("common", "legacy_training_session"),
                 left,
                 content_y + 20,
                 CREAM,
@@ -1749,26 +1956,54 @@ class TrainingViewer:
         identity = pygame.Rect(self.content_x, top, self.content_width, 92)
         self._draw_metric_card(
             identity,
-            "EXPERIMENT IDENTITY",
+            self._tr("experiments", "identity_card"),
             (
-                ("ID", record.get("id") or "-", GOLD),
-                ("NAME", record.get("name") or "-", CREAM),
-                ("STATUS", record.get("status") or "-", GREEN),
-                ("GENERATIONS", self._value(record.get("generations_executed")), CREAM),
+                (self._tr("experiments", "id"), record.get("id") or "-", GOLD),
+                (self._tr("experiments", "name"), record.get("name") or "-", CREAM),
+                (
+                    self._tr("experiments", "status"),
+                    self._status_text(record.get("status")),
+                    GREEN,
+                ),
+                (
+                    self._tr("experiments", "generations"),
+                    self._value(record.get("generations_executed")),
+                    CREAM,
+                ),
             ),
         )
         results = pygame.Rect(self.content_x, top + 98, self.content_width, 124)
         self._draw_metric_card(
             results,
-            "RUN RESULTS & CONFIGURATION",
+            self._tr("experiments", "results_card"),
             (
-                ("BEST FITNESS", self._format_float(record.get("best_fitness")), GOLD),
-                ("BEST PROGRESS", self._format_progress(record.get("best_progress")), GREEN),
-                ("TRAINING SEED", self._value(record.get("seed")), CREAM),
-                ("ENV SEED", self._value(record.get("env_seed")), CREAM),
-                ("MAX STEPS", self._value(record.get("max_steps")), CREAM),
                 (
-                    "POPULATION",
+                    self._tr("experiments", "best_fitness"),
+                    self._format_float(record.get("best_fitness")),
+                    GOLD,
+                ),
+                (
+                    self._tr("experiments", "best_progress"),
+                    self._format_progress(record.get("best_progress")),
+                    GREEN,
+                ),
+                (
+                    self._tr("experiments", "training_seed"),
+                    self._value(record.get("seed")),
+                    CREAM,
+                ),
+                (
+                    self._tr("experiments", "env_seed"),
+                    self._value(record.get("env_seed")),
+                    CREAM,
+                ),
+                (
+                    self._tr("experiments", "max_steps"),
+                    self._value(record.get("max_steps")),
+                    CREAM,
+                ),
+                (
+                    self._tr("experiments", "population"),
                     self._value((record.get("training_config") or {}).get("population_size")),
                     CREAM,
                 ),
@@ -1781,12 +2016,25 @@ class TrainingViewer:
             self.content_width,
             max(86, self.content_bottom - storage_y),
         )
-        left, right, content_y = self._draw_card(storage, "CHECKPOINT & STORAGE")
-        training_config = record.get("training_config") or {}
+        left, right, content_y = self._draw_card(
+            storage, self._tr("experiments", "storage_card")
+        )
         rows = (
-            ("CONFIG", record.get("neat_config_fingerprint") or "-", CYAN),
-            ("CHECKPOINT", record.get("latest_checkpoint") or "-", CYAN),
-            ("DIRECTORY", record.get("checkpoint_dir") or "-", CREAM),
+            (
+                self._tr("experiments", "config"),
+                record.get("neat_config_fingerprint") or "-",
+                CYAN,
+            ),
+            (
+                self._tr("experiments", "checkpoint"),
+                record.get("latest_checkpoint") or "-",
+                CYAN,
+            ),
+            (
+                self._tr("experiments", "directory"),
+                record.get("checkpoint_dir") or "-",
+                CREAM,
+            ),
         )
         y = content_y + 2
         inner_width = right - left
@@ -1844,12 +2092,11 @@ class TrainingViewer:
     def _empty_dash(value) -> str:
         return "-" if value is None else str(value)
 
-    @staticmethod
-    def _value(value, digits: int = 4) -> str:
+    def _value(self, value, digits: int = 4) -> str:
         if value is None:
             return "-"
         if isinstance(value, bool):
-            return "YES" if value else "NO"
+            return self._bool_text(value)
         if isinstance(value, int):
             return str(value)
         if isinstance(value, float):
@@ -1946,7 +2193,7 @@ class TrainingViewer:
             plot_bottom = rect.bottom
         if not self.history:
             renderer._text(
-                "NO HISTORY YET",
+                self._tr("common", "no_history"),
                 rect.centerx,
                 rect.centery - 7,
                 (150, 140, 180),
@@ -2019,9 +2266,21 @@ class TrainingViewer:
             )
         self._draw_series_graph(
             (
-                ([item.best_fitness for item in self.history], GOLD, "BEST"),
-                ([item.mean_fitness for item in self.history], CYAN, "MEAN"),
-                ([item.best_progress * 100.0 for item in self.history], GREEN, "PROG"),
+                (
+                    [item.best_fitness for item in self.history],
+                    GOLD,
+                    self._tr("overview", "legend_best"),
+                ),
+                (
+                    [item.mean_fitness for item in self.history],
+                    CYAN,
+                    self._tr("overview", "legend_mean"),
+                ),
+                (
+                    [item.best_progress * 100.0 for item in self.history],
+                    GREEN,
+                    self._tr("overview", "legend_progress"),
+                ),
             ),
             rect,
         )
@@ -2040,7 +2299,7 @@ class TrainingViewer:
         events = tuple(events)
         if not events:
             renderer._text(
-                "NO EVENTS RECORDED",
+                self._tr("common", "no_events"),
                 rect.centerx,
                 rect.centery - 7,
                 (150, 140, 180),
@@ -2069,8 +2328,13 @@ class TrainingViewer:
         rect: pygame.Rect,
         *,
         color=GOLD,
-        empty_label="NO RECORDED DATA",
+        empty_label: str | None = None,
     ) -> None:
+        empty_label = (
+            self._tr("common", "no_recorded_data")
+            if empty_label is None
+            else empty_label
+        )
         renderer = self.window.renderer
         pygame.draw.rect(renderer.screen, (14, 11, 26), rect)
         pygame.draw.rect(renderer.screen, (84, 62, 48), rect, 1)
@@ -2123,8 +2387,13 @@ class TrainingViewer:
         rect: pygame.Rect,
         *,
         color=CYAN,
-        empty_label="NO RECORDED DATA",
+        empty_label: str | None = None,
     ) -> None:
+        empty_label = (
+            self._tr("common", "no_recorded_data")
+            if empty_label is None
+            else empty_label
+        )
         renderer = self.window.renderer
         pygame.draw.rect(renderer.screen, (14, 11, 26), rect)
         pygame.draw.rect(renderer.screen, (84, 62, 48), rect, 1)
@@ -2174,7 +2443,7 @@ class TrainingViewer:
     def _draw_behavior_header(self, cache: dict | None) -> int:
         if cache is None:
             self._text(
-                "NO BEHAVIOR EPISODE AVAILABLE",
+                self._tr("common", "no_behavior_episode"),
                 self.content_x,
                 TYPE.content_y,
                 CYAN,
@@ -2193,16 +2462,20 @@ class TrainingViewer:
                     )
             return TYPE.content_y + TYPE.row_height * 2
         label = self._fit_text(
-            f"EPISODE: {cache['label']}", self.content_width
+            self._tr("behavior_header", "episode", label=cache["label"]),
+            self.content_width,
         )
         self._text(label, self.content_x, TYPE.content_y, CREAM, scale=TYPE.label_scale)
         behavior = self.loaded_behavior
-        steps_text = (
-            f"STEPS: {behavior.timesteps} | SEED: {self._empty_dash(behavior.seed)} | "
-            f"DONE: {self._value(behavior.completed)}"
+        steps_text = self._tr(
+            "behavior_header",
+            "steps_seed_done",
+            steps=behavior.timesteps,
+            seed=self._empty_dash(behavior.seed),
+            done=self._bool_text(behavior.completed),
         )
         self._text(
-            steps_text,
+            self._fit_text(steps_text, self.content_width),
             self.content_x,
             TYPE.content_y + TYPE.row_height,
             CYAN,
@@ -2216,47 +2489,82 @@ class TrainingViewer:
         if cache is None:
             return
         movement = self.loaded_behavior.movement
-        metrics_rect = pygame.Rect(self.content_x, y, self.content_width, 110)
+        metrics_rect = pygame.Rect(self.content_x, y, self.content_width, 142)
         self._draw_metric_card(
             metrics_rect,
-            "MOVEMENT METRICS",
+            self._tr("movement", "metrics_card"),
             (
-                ("TOTAL H DISPLACEMENT", self._value(movement.total_horizontal_displacement), GOLD),
-                ("TOTAL HORIZONTAL DISTANCE", self._value(movement.total_distance_traveled), CYAN),
                 (
-                    ("AVG H VELOCITY", self._value(movement.average_horizontal_velocity), GOLD),
-                    ("MAX H VELOCITY", self._value(movement.maximum_horizontal_velocity), GOLD),
+                    self._tr("movement", "total_displacement"),
+                    self._value(movement.total_horizontal_displacement),
+                    GOLD,
                 ),
                 (
-                    ("MOVING STEPS", movement.time_moving, GREEN),
-                    ("IDLE STEPS", movement.time_idle, CYAN),
-                    ("BACKWARD STEPS", movement.time_moving_backward, RED),
+                    self._tr("movement", "total_distance"),
+                    self._value(movement.total_distance_traveled),
+                    CYAN,
                 ),
-                ("MOVEMENT EFFICIENCY", self._value(movement.movement_efficiency), GREEN),
+                (
+                    self._tr("movement", "avg_velocity"),
+                    self._value(movement.average_horizontal_velocity),
+                    GOLD,
+                ),
+                (
+                    self._tr("movement", "max_velocity"),
+                    self._value(movement.maximum_horizontal_velocity),
+                    GOLD,
+                ),
+                (
+                    (
+                        self._tr("movement", "moving_steps"),
+                        movement.time_moving,
+                        GREEN,
+                    ),
+                    (
+                        self._tr("movement", "idle_steps"),
+                        movement.time_idle,
+                        CYAN,
+                    ),
+                ),
+                (
+                    self._tr("movement", "backward_steps"),
+                    movement.time_moving_backward,
+                    RED,
+                ),
+                (
+                    self._tr("movement", "efficiency"),
+                    self._value(movement.movement_efficiency),
+                    GREEN,
+                ),
             ),
         )
-        chart_y = y + 116
-        chart_height = 90
+        chart_y = y + 148
+        chart_height = 126
+        half = (self.content_width - 6) // 2
         position_points = cache["position_series"]
         velocity_points = cache["velocity_series"]
         self._draw_line_chart_card(
-            pygame.Rect(self.content_x, chart_y, self.content_width, chart_height),
-            "HORIZONTAL POSITION BY STEP",
+            pygame.Rect(self.content_x, chart_y, half, chart_height),
+            self._tr("movement", "position_chart"),
             (([point[1] for point in position_points], GOLD, ""),),
             x_values=[point[0] for point in position_points] or None,
-            x_label="STEP",
-            y_label="POSITION",
-            empty_label="NO MOVEMENT SAMPLES",
+            x_label=self._axis("step"),
+            y_label=self._axis("position"),
+            empty_label=self._tr("common", "no_movement_samples"),
         )
-        chart_y += chart_height + 6
         self._draw_line_chart_card(
-            pygame.Rect(self.content_x, chart_y, self.content_width, chart_height),
-            "HORIZONTAL VELOCITY BY STEP",
+            pygame.Rect(
+                self.content_x + half + 6,
+                chart_y,
+                half,
+                chart_height,
+            ),
+            self._tr("movement", "velocity_chart"),
             (([point[1] for point in velocity_points], CYAN, ""),),
             x_values=[point[0] for point in velocity_points] or None,
-            x_label="STEP",
-            y_label="VELOCITY",
-            empty_label="NO MOVEMENT SAMPLES",
+            x_label=self._axis("step"),
+            y_label=self._axis("velocity"),
+            empty_label=self._tr("common", "no_movement_samples"),
         )
         chart_y += chart_height + 6
         direction_height = max(72, self.content_bottom - chart_y)
@@ -2274,57 +2582,84 @@ class TrainingViewer:
     def _draw_direction_chart_card(
         self, rect: pygame.Rect, movement, events
     ) -> None:
-        summary = (
-            f"MOVING {movement.time_moving} | IDLE {movement.time_idle} | "
-            f"BACKWARD {movement.time_moving_backward}"
+        left, right, _ = self._draw_card(rect, None)
+        inner_width = right - left
+        title = self._tr("movement", "direction_chart")
+        summary = self._tr(
+            "movement",
+            "summary",
+            moving=movement.time_moving,
+            idle=movement.time_idle,
+            backward=movement.time_moving_backward,
         )
-        px, py, pw, ph = self._chart_header(rect, "DIRECTION TIMELINE")
-        plot = pygame.Rect(px, py, pw, ph)
+        title_width = self._text_width(title, TYPE.heading_scale)
+        summary_width = self._text_width(summary, TYPE.annotation_scale)
+        self._text(title, left, rect.y + 5, CYAN, scale=TYPE.heading_scale)
+        same_line = title_width + summary_width + 12 <= inner_width
+        if same_line:
+            self._text(
+                summary,
+                right - summary_width,
+                rect.y + 5,
+                CREAM,
+                scale=TYPE.annotation_scale,
+            )
+            plot_y = rect.y + 26
+        else:
+            self._text(
+                self._fit_text(summary, inner_width, TYPE.annotation_scale),
+                left,
+                rect.y + 22,
+                CREAM,
+                scale=TYPE.annotation_scale,
+            )
+            plot_y = rect.y + 43
+        plot = pygame.Rect(
+            rect.x + 64,
+            plot_y,
+            rect.width - 76,
+            max(18, rect.bottom - plot_y - 22),
+        )
         renderer = self.window.renderer
+        pygame.draw.rect(renderer.screen, (14, 11, 26), plot)
+        pygame.draw.rect(renderer.screen, self.CARD_BORDER, plot, 1)
         events = tuple(events)
         total = max(1, int(self.loaded_behavior.timesteps))
         if not events:
+            empty = self._tr("common", "no_movement_samples")
+            text_width = self._text_width(empty, TYPE.annotation_scale)
             self._text(
-                "NO MOVEMENT SAMPLES",
-                plot.centerx - self._text_width("NO MOVEMENT SAMPLES", 2) // 2,
+                self._fit_text(empty, rect.width - 16),
+                plot.centerx - text_width // 2,
                 plot.centery - 7,
                 (150, 140, 180),
                 scale=TYPE.annotation_scale,
             )
             return
+        row_labels = tuple(self._tr("movement", "direction_rows").split(","))
         self._draw_axes(
             plot,
             y_min=0.0,
             y_max=2.0,
             x_ticks=((0.0, 0), (0.5, total / 2.0), (1.0, total)),
-            y_labels=("R", "I", "L"),
+            y_labels=row_labels,
         )
         direction_colors = {"right": GREEN, "idle": CYAN, "left": RED}
         rows = {"right": 0, "idle": 1, "left": 2}
-        left = plot.x + 8
-        right = plot.right - 8
+        left_plot = plot.x + 8
+        right_plot = plot.right - 8
         for event in events:
             fraction = min(1.0, max(0.0, float(event.step) / float(total)))
-            x = round(left + (right - left) * fraction)
+            x = round(left_plot + (right_plot - left_plot) * fraction)
             row = rows.get(event.direction, 1)
-            y = round(plot.bottom - 4 - (plot.height - 8) * row / 2.0)
+            y_pos = round(plot.bottom - 4 - (plot.height - 8) * row / 2.0)
             color = direction_colors.get(event.direction, CREAM)
             pygame.draw.line(
                 renderer.screen,
                 color,
-                (x, max(plot.y + 2, y - 4)),
-                (x, min(plot.bottom - 2, y + 4)),
+                (x, max(plot.y + 2, y_pos - 4)),
+                (x, min(plot.bottom - 2, y_pos + 4)),
                 3,
-            )
-        summary_width = self._text_width(summary, TYPE.annotation_scale)
-        title_width = self._text_width("DIRECTION TIMELINE", TYPE.heading_scale)
-        if title_width + summary_width + 10 <= rect.width - 12:
-            self._text(
-                summary,
-                rect.right - 6 - summary_width,
-                rect.y + 5,
-                CREAM,
-                scale=TYPE.annotation_scale,
             )
 
     def _draw_jumps_view(self) -> None:
@@ -2333,55 +2668,86 @@ class TrainingViewer:
         if cache is None:
             return
         jumps = self.loaded_behavior.jumps
-        metrics_rect = pygame.Rect(self.content_x, y, self.content_width, 126)
+        metrics_rect = pygame.Rect(self.content_x, y, self.content_width, 174)
         self._draw_metric_card(
             metrics_rect,
-            "JUMP METRICS",
+            self._tr("jumps", "metrics_card"),
             (
                 (
-                    ("TOTAL JUMPS", jumps.jumps, GREEN),
-                    ("LANDED JUMPS", jumps.landed_jumps, GREEN),
-                    ("UNLANDED JUMPS", jumps.unlanded_jumps, RED),
+                    (
+                        self._tr("jumps", "total"),
+                        jumps.jumps,
+                        GREEN,
+                    ),
+                    (
+                        self._tr("jumps", "releases"),
+                        jumps.jump_releases,
+                        CREAM,
+                    ),
                 ),
-                ("AVG LANDED DURATION", self._value(jumps.average_jump_duration), GOLD),
                 (
-                    ("MAX DURATION", self._value(jumps.maximum_jump_duration), GOLD),
-                    ("JUMP RELEASES", jumps.jump_releases, CREAM),
+                    self._tr("jumps", "landed"),
+                    jumps.landed_jumps,
+                    GREEN,
                 ),
                 (
-                    "AVG LANDED X DISPLACEMENT",
+                    self._tr("jumps", "unlanded"),
+                    jumps.unlanded_jumps,
+                    RED,
+                ),
+                (
+                    self._tr("jumps", "avg_duration"),
+                    self._value(jumps.average_jump_duration),
+                    GOLD,
+                ),
+                (
+                    self._tr("jumps", "max_duration"),
+                    self._value(jumps.maximum_jump_duration),
+                    GOLD,
+                ),
+                (
+                    self._tr("jumps", "avg_displacement"),
                     self._value(jumps.average_horizontal_displacement_per_jump),
                     CYAN,
                 ),
-                ("JUMP FREQUENCY", self._value(jumps.jump_frequency), CYAN),
                 (
-                    "OUTCOMES",
-                    f"LANDED {jumps.landed_jumps} | UNLANDED {jumps.unlanded_jumps} "
-                    f"| DEATH {jumps.jumps_ending_in_death}",
+                    self._tr("jumps", "frequency"),
+                    self._value(jumps.jump_frequency),
+                    CYAN,
+                ),
+                (
+                    self._tr("jumps", "outcomes"),
+                    self._tr(
+                        "jumps",
+                        "outcomes_value",
+                        landed=jumps.landed_jumps,
+                        unlanded=jumps.unlanded_jumps,
+                        death=jumps.jumps_ending_in_death,
+                    ),
                     CREAM,
                 ),
             ),
         )
-        chart_y = y + 132
+        chart_y = y + 180
         self._draw_timeline_chart_card(
-            pygame.Rect(self.content_x, chart_y, self.content_width, 96),
-            "JUMP EVENT TIMELINE",
+            pygame.Rect(self.content_x, chart_y, self.content_width, 80),
+            self._tr("jumps", "timeline"),
             cache["jump_timeline"],
             color_for=lambda event: GOLD if event.kind == "jump_landing" else CYAN,
             total_steps=self.loaded_behavior.timesteps,
-            x_label="STEP",
+            x_label=self._axis("step"),
         )
-        dist_y = chart_y + 102
+        dist_y = chart_y + 86
         half = (self.content_width - 6) // 2
         dist_height = max(72, self.content_bottom - dist_y)
         self._draw_bar_chart_card(
             pygame.Rect(self.content_x, dist_y, half, dist_height),
-            "JUMP DURATIONS",
+            self._tr("jumps", "duration_distribution"),
             [point[1] for point in cache["jump_durations"]],
             color=GREEN,
-            x_label="JUMP",
-            y_label="STEPS",
-            empty_label="NO LANDED JUMP DURATIONS",
+            x_label=self._axis("jump"),
+            y_label=self._axis("steps"),
+            empty_label=self._tr("common", "no_landed_jump_durations"),
         )
         self._draw_bar_chart_card(
             pygame.Rect(
@@ -2390,12 +2756,12 @@ class TrainingViewer:
                 half,
                 dist_height,
             ),
-            "JUMP DISPLACEMENTS",
+            self._tr("jumps", "displacement_distribution"),
             [point[1] for point in cache["jump_displacements"]],
             color=CYAN,
-            x_label="JUMP",
-            y_label="DISTANCE",
-            empty_label="NO LANDED JUMP DATA",
+            x_label=self._axis("jump"),
+            y_label=self._axis("distance"),
+            empty_label=self._tr("common", "no_landed_jump_displacements"),
         )
 
     def _draw_obstacles_view(self) -> None:
@@ -2404,46 +2770,66 @@ class TrainingViewer:
         if cache is None:
             return
         metrics = self.loaded_behavior.obstacles
-        metrics_rect = pygame.Rect(self.content_x, y, self.content_width, 96)
+        metrics_rect = pygame.Rect(self.content_x, y, self.content_width, 142)
         self._draw_metric_card(
             metrics_rect,
-            "OBSTACLE OUTCOMES",
+            self._tr("obstacles", "outcomes_card"),
             (
                 (
-                    ("ENCOUNTERS", metrics.encounters, GOLD),
-                    ("PASSED", metrics.passed, GREEN),
-                    ("COLLISIONS", metrics.collisions, RED),
+                    self._tr("obstacles", "encounters"),
+                    metrics.encounters,
+                    GOLD,
                 ),
                 (
-                    ("UNRESOLVED", metrics.unresolved, CYAN),
-                    ("PASS RATE", self._value(metrics.pass_rate), GREEN),
-                ),
-                (
-                    ("COLLISION RATE", self._value(metrics.collision_rate), RED),
                     (
-                        "MIN DISTANCE",
-                        self._value(metrics.minimum_encounter_distance),
-                        GOLD,
+                        self._tr("obstacles", "passed"),
+                        metrics.passed,
+                        GREEN,
+                    ),
+                    (
+                        self._tr("obstacles", "collisions"),
+                        metrics.collisions,
+                        RED,
                     ),
                 ),
                 (
                     (
-                        "AVG DISTANCE",
-                        self._value(metrics.average_encounter_distance),
+                        self._tr("obstacles", "unresolved"),
+                        metrics.unresolved,
                         CYAN,
                     ),
                     (
-                        "MAX DISTANCE",
-                        self._value(metrics.maximum_encounter_distance),
-                        GOLD,
+                        self._tr("obstacles", "pass_rate"),
+                        self._value(metrics.pass_rate),
+                        GREEN,
                     ),
+                ),
+                (
+                    self._tr("obstacles", "collision_rate"),
+                    self._value(metrics.collision_rate),
+                    RED,
+                ),
+                (
+                    self._tr("obstacles", "min_distance"),
+                    self._value(metrics.minimum_encounter_distance),
+                    GOLD,
+                ),
+                (
+                    self._tr("obstacles", "avg_distance"),
+                    self._value(metrics.average_encounter_distance),
+                    CYAN,
+                ),
+                (
+                    self._tr("obstacles", "max_distance"),
+                    self._value(metrics.maximum_encounter_distance),
+                    GOLD,
                 ),
             ),
         )
-        chart_y = y + 102
+        chart_y = y + 148
         self._draw_timeline_chart_card(
-            pygame.Rect(self.content_x, chart_y, self.content_width, 96),
-            "OBSTACLE ENCOUNTER TIMELINE",
+            pygame.Rect(self.content_x, chart_y, self.content_width, 80),
+            self._tr("obstacles", "timeline"),
             cache["obstacle_timeline"],
             color_for=lambda event: {
                 "passed": GREEN,
@@ -2451,9 +2837,9 @@ class TrainingViewer:
                 "unresolved": CYAN,
             }.get(event.outcome, CREAM),
             total_steps=self.loaded_behavior.timesteps,
-            x_label="STEP",
+            x_label=self._axis("step"),
         )
-        dist_y = chart_y + 102
+        dist_y = chart_y + 86
         note_y = self.content_bottom - 17
         self._draw_bar_chart_card(
             pygame.Rect(
@@ -2462,16 +2848,16 @@ class TrainingViewer:
                 self.content_width,
                 max(60, note_y - 6 - dist_y),
             ),
-            "ENCOUNTER DISTANCE DISTRIBUTION",
+            self._tr("obstacles", "distance_distribution"),
             [point[1] for point in cache["obstacle_distances"]],
             color=GOLD,
-            x_label="ENCOUNTER",
-            y_label="DISTANCE",
-            empty_label="NO OBSTACLE ENCOUNTERS",
+            x_label=self._axis("encounter"),
+            y_label=self._axis("distance"),
+            empty_label=self._tr("common", "no_obstacle_encounters"),
         )
         self._text(
             self._fit_text(
-                "UNAVAILABLE RATES SHOW AS '-', NOT ZERO",
+                self._tr("common", "unavailable_rates_note"),
                 self.content_width,
             ),
             self.content_x,
@@ -2486,53 +2872,73 @@ class TrainingViewer:
         if cache is None:
             return
         metrics = self.loaded_behavior.enemies
-        metrics_rect = pygame.Rect(self.content_x, y, self.content_width, 126)
+        metrics_rect = pygame.Rect(self.content_x, y, self.content_width, 142)
         self._draw_metric_card(
             metrics_rect,
-            "ENEMY INTERACTIONS",
+            self._tr("enemies", "metrics_card"),
             (
                 (
-                    ("ENCOUNTERS", metrics.encounters, GOLD),
-                    ("CONFIRMED COLLISIONS", metrics.confirmed_collisions, RED),
-                ),
-                (
-                    ("STOMPS", metrics.stomps, GREEN),
-                    ("DAMAGE COLLISIONS", metrics.damage_collisions, RED),
-                ),
-                ("NO-COLLISION ENCOUNTERS", metrics.no_collision_encounters, CYAN),
-                (
-                    ("OTHER INTERACTIONS", metrics.other_interactions, CREAM),
-                    ("UNRESOLVED", metrics.unresolved, CYAN),
-                ),
-                (
                     (
-                        "MIN DISTANCE",
-                        "UNAVAILABLE"
-                        if metrics.minimum_encounter_distance is None
-                        else self._value(metrics.minimum_encounter_distance),
+                        self._tr("enemies", "encounters"),
+                        metrics.encounters,
                         GOLD,
                     ),
                     (
-                        "AVG DISTANCE",
-                        "UNAVAILABLE"
-                        if metrics.average_encounter_distance is None
-                        else self._value(metrics.average_encounter_distance),
+                        self._tr("enemies", "confirmed_collisions"),
+                        metrics.confirmed_collisions,
+                        RED,
+                    ),
+                ),
+                (
+                    self._tr("enemies", "stomps"),
+                    metrics.stomps,
+                    GREEN,
+                ),
+                (
+                    (
+                        self._tr("enemies", "damage"),
+                        metrics.damage_collisions,
+                        RED,
+                    ),
+                    (
+                        self._tr("enemies", "no_collision"),
+                        metrics.no_collision_encounters,
                         CYAN,
                     ),
                 ),
                 (
-                    "CONFIRMED AVOIDANCES",
-                    "UNAVAILABLE"
-                    if metrics.confirmed_avoidances is None
-                    else self._value(metrics.confirmed_avoidances),
+                    (
+                        self._tr("enemies", "other"),
+                        metrics.other_interactions,
+                        CREAM,
+                    ),
+                    (
+                        self._tr("enemies", "unresolved"),
+                        metrics.unresolved,
+                        CYAN,
+                    ),
+                ),
+                (
+                    self._tr("enemies", "min_distance"),
+                    self._unavailable_or(metrics.minimum_encounter_distance),
+                    GOLD,
+                ),
+                (
+                    self._tr("enemies", "avg_distance"),
+                    self._unavailable_or(metrics.average_encounter_distance),
+                    CYAN,
+                ),
+                (
+                    self._tr("enemies", "confirmed_avoidances"),
+                    self._unavailable_or(metrics.confirmed_avoidances),
                     GREEN,
                 ),
             ),
         )
-        note_y = y + 132
+        note_y = y + 148
         self._text(
             self._fit_text(
-                "NO-COLLISION IS NOT INTENTIONAL AVOIDANCE",
+                self._tr("common", "no_collision_not_avoidance"),
                 self.content_width,
             ),
             self.content_x,
@@ -2542,8 +2948,8 @@ class TrainingViewer:
         )
         chart_y = note_y + 20
         self._draw_timeline_chart_card(
-            pygame.Rect(self.content_x, chart_y, self.content_width, 96),
-            "ENEMY ENCOUNTER TIMELINE",
+            pygame.Rect(self.content_x, chart_y, self.content_width, 80),
+            self._tr("enemies", "timeline"),
             cache["enemy_timeline"],
             color_for=lambda event: {
                 "stomp": GREEN,
@@ -2553,9 +2959,9 @@ class TrainingViewer:
                 "unresolved": (150, 140, 180),
             }.get(event.outcome, CREAM),
             total_steps=self.loaded_behavior.timesteps,
-            x_label="STEP",
+            x_label=self._axis("step"),
         )
-        dist_y = chart_y + 102
+        dist_y = chart_y + 86
         self._draw_bar_chart_card(
             pygame.Rect(
                 self.content_x,
@@ -2563,12 +2969,12 @@ class TrainingViewer:
                 self.content_width,
                 max(60, self.content_bottom - dist_y),
             ),
-            "ENEMY ENCOUNTER DISTANCE DISTRIBUTION",
+            self._tr("enemies", "distance_distribution"),
             [point[1] for point in cache["enemy_distances"]],
             color=CYAN,
-            x_label="ENCOUNTER",
-            y_label="DISTANCE",
-            empty_label="NO ENEMY ENCOUNTERS",
+            x_label=self._axis("encounter"),
+            y_label=self._axis("distance"),
+            empty_label=self._tr("common", "no_enemy_encounters"),
         )
 
     def _draw_behavior_view(self) -> None:
@@ -2584,10 +2990,15 @@ class TrainingViewer:
             self.content_width,
             max(72, self.content_bottom - y),
         )
-        left, right, content_y = self._draw_card(card, "BEHAVIOR PATTERNS")
+        left, right, content_y = self._draw_card(
+            card, self._tr("behavior", "card")
+        )
         inner_width = right - left
-        summary = (
-            f"DETECTED PATTERNS: {len(patterns)} | OBSERVED KINDS: {len(counts)}"
+        summary = self._tr(
+            "behavior",
+            "summary",
+            detected=len(patterns),
+            observed=len(counts),
         )
         self._text(
             self._fit_text(summary, inner_width),
@@ -2603,7 +3014,10 @@ class TrainingViewer:
             count = counts.get(identifier, 0)
             if count == 0:
                 self._text(
-                    self._fit_text(f"{identifier}: NOT DETECTED", inner_width),
+                    self._fit_text(
+                        self._tr("behavior", "not_detected", identifier=identifier),
+                        inner_width,
+                    ),
                     left,
                     row_y,
                     CREAM,
@@ -2617,9 +3031,13 @@ class TrainingViewer:
                 if pattern.identifier == identifier
             ]
             first = occurrences[0]
-            detected = (
-                f"{identifier}: DETECTED x{count} | STEPS "
-                f"{self._empty_dash(first.start_step)}-{self._empty_dash(first.end_step)}"
+            detected = self._tr(
+                "behavior",
+                "detected",
+                identifier=identifier,
+                count=count,
+                start=self._empty_dash(first.start_step),
+                end=self._empty_dash(first.end_step),
             )
             self._text(
                 self._fit_text(detected, inner_width),
@@ -2630,15 +3048,21 @@ class TrainingViewer:
             )
             row_y += TYPE.row_height
             for line in self._wrap_pixels(
-                first.explanation, inner_width, TYPE.annotation_scale
+                self._pattern_explanation(first),
+                inner_width,
+                TYPE.annotation_scale,
             )[:2]:
                 if row_y > card.bottom - 36:
                     break
                 self._text(line, left, row_y, CREAM, scale=TYPE.annotation_scale)
                 row_y += TYPE.text_step
-            metrics_text = "METRICS: " + ", ".join(
-                f"{key}={self._value(value, 2)}"
-                for key, value in sorted(first.metrics.items())
+            metrics_text = self._tr(
+                "behavior",
+                "supporting_metrics",
+                metrics=", ".join(
+                    f"{key}={self._value(value, 2)}"
+                    for key, value in sorted(first.metrics.items())
+                ),
             )
             if row_y <= card.bottom - 20:
                 self._text(
@@ -2654,7 +3078,11 @@ class TrainingViewer:
             if count > 1 and row_y <= card.bottom - 20:
                 self._text(
                     self._clip_text(
-                        f"+{count - 1} MORE OCCURRENCE(S); SEE ARTIFACT TIMELINE",
+                        self._tr(
+                            "behavior",
+                            "more_occurrences",
+                            remaining=count - 1,
+                        ),
                         inner_width,
                         TYPE.annotation_scale,
                     ),
@@ -2666,50 +3094,60 @@ class TrainingViewer:
                 row_y += TYPE.text_step + 2
 
     _COMPARISON_VIEW_FIELDS = (
-        ("Fitness", "fitness"),
-        ("Progress", "progress"),
-        ("Completion", "completed"),
-        ("Total distance", "total_distance"),
-        ("Movement efficiency", "movement_efficiency"),
-        ("Idle fraction", "idle_fraction"),
-        ("Backward movement", "backward_steps"),
-        ("Jump count", "jump_count"),
-        ("Landed jump fraction", "landed_jump_fraction"),
-        ("Obstacle encounters", "obstacle_encounters"),
-        ("Obstacle pass rate", "obstacle_pass_rate"),
-        ("Obstacle collision rate", "obstacle_collision_rate"),
-        ("Enemy encounters", "enemy_encounters"),
-        ("Confirmed collisions", "enemy_confirmed_collisions"),
-        ("Detected patterns", "patterns"),
-        ("Pattern counts", "pattern_counts"),
+        "fitness",
+        "progress",
+        "completed",
+        "total_distance",
+        "movement_efficiency",
+        "idle_fraction",
+        "backward_steps",
+        "jump_count",
+        "landed_jump_fraction",
+        "obstacle_encounters",
+        "obstacle_pass_rate",
+        "obstacle_collision_rate",
+        "enemy_encounters",
+        "enemy_confirmed_collisions",
+        "patterns",
+        "pattern_counts",
     )
 
     def _draw_comparison_view(self) -> None:
-        episodes_all = None
         comparison = self.comparison
         if comparison is None and self.comparison_entries:
             comparison = compare_episode_behaviors(self.comparison_entries)
         table_rect = pygame.Rect(self.content_x, TYPE.content_y, self.content_width, 306)
-        left, right, content_y = self._draw_card(table_rect, "EPISODE COMPARISON")
+        left, right, content_y = self._draw_card(
+            table_rect, self._tr("comparison", "card")
+        )
         left = table_rect.x + 4
         right = table_rect.right - 4
         if comparison is None:
             self._text(
-                "NO EPISODES SELECTED FOR COMPARISON",
+                self._fit_text(
+                    self._tr("comparison", "no_episodes"),
+                    right - left,
+                ),
                 left,
                 content_y + 4,
                 CYAN,
                 scale=TYPE.annotation_scale,
             )
             self._text(
-                "SELECT EPISODE, THEN PRESS A TO ADD",
+                self._fit_text(
+                    self._tr("comparison", "select_hint"),
+                    right - left,
+                ),
                 left,
                 content_y + 22,
                 CREAM,
                 scale=TYPE.annotation_scale,
             )
             self._text(
-                "COMPARE MULTIPLE EPISODES/GENOMES",
+                self._fit_text(
+                    self._tr("comparison", "compare_hint"),
+                    right - left,
+                ),
                 left,
                 content_y + 38,
                 CREAM,
@@ -2720,7 +3158,11 @@ class TrainingViewer:
         episodes = episodes_all[:2]
         if len(episodes_all) > len(episodes):
             self._right_text(
-                f"SHOWING 2 OF {len(episodes_all)}",
+                self._tr(
+                    "comparison",
+                    "showing",
+                    total=len(episodes_all),
+                ),
                 content_y + 2,
                 CYAN,
                 TYPE.annotation_scale,
@@ -2729,11 +3171,23 @@ class TrainingViewer:
         value_x = left + label_width
         col_width = (right - value_x) // max(1, len(episodes))
         header_y = content_y + 20
+        self._text(
+            self._tr("comparison", "metric_column"),
+            left,
+            header_y,
+            GOLD,
+            scale=TYPE.annotation_scale,
+        )
         for index, episode in enumerate(episodes):
             x = value_x + index * col_width
             name = str(episode.get("label") or "episode")[:10]
             header = self._fit_text(
-                f"EP{index + 1}:{name}",
+                self._tr(
+                    "comparison",
+                    "episode_header",
+                    index=index + 1,
+                    name=name,
+                ),
                 col_width,
                 TYPE.annotation_scale,
             )
@@ -2745,7 +3199,8 @@ class TrainingViewer:
                 scale=TYPE.annotation_scale,
             )
         y = header_y + 17
-        for label, key in self._COMPARISON_VIEW_FIELDS:
+        for key in self._COMPARISON_VIEW_FIELDS:
+            label = self._tr("comparison_fields", key)
             self._text(
                 self._fit_text(label, label_width, TYPE.annotation_scale),
                 left,
@@ -2767,36 +3222,33 @@ class TrainingViewer:
                     scale=TYPE.annotation_scale,
                 )
             y += 15
-        warnings = comparison.get("warnings") or []
+        warnings = self._localized_comparison_warnings(
+            comparison.get("warnings") or []
+        )
         warning_rect = pygame.Rect(
             self.content_x,
             table_rect.bottom + 6,
             self.content_width,
             max(56, self.content_bottom - table_rect.bottom - 6),
         )
-        wleft, wright, wy = self._draw_card(warning_rect, None)
+        wleft, wright, wy = self._draw_card(
+            warning_rect, self._tr("common", "compatibility_warnings")
+        )
         if warnings:
-            self._text(
-                f"WARNINGS: {len(warnings)} ISSUE(S)",
-                wleft,
-                warning_rect.y + 5,
-                GOLD,
-                scale=TYPE.heading_scale,
-            )
-            y = warning_rect.y + 25
-            for warning in warnings[:6]:
+            y = wy + 2
+            for warning in warnings[:5]:
+                if y + 14 > warning_rect.bottom:
+                    break
                 line = self._clip_text(
                     str(warning), wright - wleft, TYPE.annotation_scale
                 )
                 self._text(line, wleft, y, RED, scale=TYPE.annotation_scale)
                 y += 14
-                if y + 14 > warning_rect.bottom:
-                    break
         else:
             self._text(
-                "NO COMPATIBILITY WARNINGS",
+                self._tr("common", "no_compatibility_warnings"),
                 wleft,
-                warning_rect.y + 8,
+                wy + 2,
                 GREEN,
                 scale=TYPE.annotation_scale,
             )
@@ -2805,7 +3257,7 @@ class TrainingViewer:
         if value is None:
             return "-"
         if isinstance(value, bool):
-            return "YES" if value else "NO"
+            return self._bool_text(value)
         if isinstance(value, float):
             return f"{value:.3f}"
         if isinstance(value, dict):
@@ -2816,7 +3268,7 @@ class TrainingViewer:
 
     def _draw_replay_panel(self) -> None:
         self._text(
-            "EPISODE REPLAY",
+            self._tr("replay", "title"),
             self.content_x,
             self.panel_rect.y + 4,
             GOLD,
@@ -2825,7 +3277,7 @@ class TrainingViewer:
         replay = self.replay
         if replay is None:
             self._text(
-                "NO REPLAY LOADED",
+                self._tr("common", "no_replay_loaded"),
                 self.content_x,
                 TYPE.content_y,
                 CYAN,
@@ -2845,7 +3297,7 @@ class TrainingViewer:
                     )
                     y += TYPE.text_step
             self._text(
-                "PRESS R TO RETURN",
+                self._tr("common", "press_r_return"),
                 self.content_x,
                 self.footer_y,
                 CREAM,
@@ -2858,29 +3310,44 @@ class TrainingViewer:
                 f"g{self.loaded_episode.generation}:k{self.loaded_episode.genome_key}"
             )
         else:
-            label = "selected episode"
+            label = self._tr("common", "selected_episode")
         self._text(
-            self._fit_text(f"EPISODE: {label}", self.content_width),
+            self._fit_text(
+                self._tr("replay", "episode", label=label),
+                self.content_width,
+            ),
             self.content_x,
             TYPE.content_y,
             CREAM,
             scale=TYPE.label_scale,
         )
         snap = replay.snapshot()
-        status = "PLAYING" if replay.playing else "PAUSED"
-        status_line = (
-            f"STEP: {snap['step']}/{snap['total_steps']} | "
-            f"PROGRESS: {self._format_progress(snap['progress'])}"
+        status = (
+            self._tr("replay", "status_playing")
+            if replay.playing
+            else self._tr("replay", "status_paused")
+        )
+        status_line = self._tr(
+            "replay",
+            "step_progress",
+            step=snap["step"],
+            total=snap["total_steps"],
+            progress=self._format_progress(snap["progress"]),
         )
         self._text(
-            status_line,
+            self._fit_text(status_line, self.content_width),
             self.content_x,
             TYPE.content_y + TYPE.row_height,
             CYAN,
             scale=TYPE.annotation_scale,
         )
         self._text(
-            f"{status} | SPEED: {replay.speed:g}X",
+            self._tr(
+                "replay",
+                "status_speed",
+                status=status,
+                speed=f"{replay.speed:g}",
+            ),
             self.content_x,
             TYPE.content_y + TYPE.row_height * 2,
             GREEN if replay.playing else GOLD,
@@ -2890,7 +3357,14 @@ class TrainingViewer:
         position_y = TYPE.content_y + TYPE.row_height * 3
         if position is None:
             self._text(
-                f"POSITION: UNAVAILABLE AT STEP {snap['step']}",
+                self._fit_text(
+                    self._tr(
+                        "replay",
+                        "position_unavailable",
+                        step=snap["step"],
+                    ),
+                    self.content_width,
+                ),
                 self.content_x,
                 position_y,
                 RED,
@@ -2898,9 +3372,19 @@ class TrainingViewer:
             )
         else:
             self._text(
-                f"X: {position['x']:.2f} Y: {position['y']:.2f} | "
-                f"DIR: {self._empty_dash(position['direction'])} | "
-                f"GROUND: {self._empty_dash(position['grounded'])}",
+                self._fit_text(
+                    self._tr(
+                        "replay",
+                        "position_line",
+                        x=f"{position['x']:.2f}",
+                        y=f"{position['y']:.2f}",
+                        direction=self._direction_text(position["direction"]),
+                        grounded=self._bool_text(position["grounded"])
+                        if position["grounded"] is not None
+                        else "-",
+                    ),
+                    self.content_width,
+                ),
                 self.content_x,
                 position_y,
                 CREAM,
@@ -2908,7 +3392,7 @@ class TrainingViewer:
             )
         timeline_label_y = position_y + TYPE.row_height
         self._text(
-            "EVENT TIMELINE",
+            self._tr("replay", "event_timeline"),
             self.content_x,
             timeline_label_y,
             GOLD,
@@ -2923,15 +3407,21 @@ class TrainingViewer:
         event = self._selected_replay_event(replay)
         if event is None:
             self._text(
-                "EVENT: SELECT WITH UP/DOWN",
+                self._fit_text(
+                    self._tr("replay", "event_select"),
+                    self.content_width,
+                ),
                 self.content_x,
                 event_y,
                 GOLD,
                 scale=TYPE.annotation_scale,
             )
         else:
-            event_line = (
-                f"EVENT: {self._event_label(event)} | STEP {event.step}"
+            event_line = self._tr(
+                "replay",
+                "event_line",
+                label=self._event_label(event),
+                step=event.step,
             )
             self._text(
                 self._fit_text(event_line, self.content_width, TYPE.annotation_scale),
@@ -2941,7 +3431,12 @@ class TrainingViewer:
                 scale=TYPE.annotation_scale,
             )
             self._text(
-                f"POS: X {event.x:.2f} Y {event.y:.2f}",
+                self._tr(
+                    "replay",
+                    "position_event",
+                    x=f"{event.x:.2f}",
+                    y=f"{event.y:.2f}",
+                ),
                 self.content_x,
                 next_y,
                 CREAM,
@@ -2951,7 +3446,7 @@ class TrainingViewer:
             metadata = self._event_metadata_text(event)
             if metadata:
                 for line in self._wrap_pixels(
-                    f"META: {metadata}",
+                    self._tr("replay", "metadata", metadata=metadata),
                     self.content_width,
                     TYPE.annotation_scale,
                 )[:3]:
@@ -2965,7 +3460,11 @@ class TrainingViewer:
                     next_y += TYPE.text_step
         schematic_label_y = next_y + 4
         self._text(
-            "RECORDED POSITION SCHEMATIC",
+            self._fit_text(
+                self._tr("replay", "position_schematic"),
+                self.content_width,
+                TYPE.heading_scale,
+            ),
             self.content_x,
             schematic_label_y,
             GOLD,
@@ -2984,7 +3483,7 @@ class TrainingViewer:
         )
         self._text(
             self._fit_text(
-                "SCHEMATIC ONLY: NO WORLD GEOMETRY OR ACTIONS",
+                self._tr("replay", "schematic_note"),
                 self.content_width,
                 TYPE.annotation_scale,
             ),
@@ -2994,8 +3493,16 @@ class TrainingViewer:
             scale=TYPE.annotation_scale,
         )
         self._text(
-            f"RECORDED SAMPLES: {len(replay.samples)} | "
-            f"EVENT MARKERS: {len(replay.markers)}",
+            self._fit_text(
+                self._tr(
+                    "replay",
+                    "samples_markers",
+                    samples=len(replay.samples),
+                    markers=len(replay.markers),
+                ),
+                self.content_width,
+                TYPE.annotation_scale,
+            ),
             self.content_x,
             note_y + TYPE.text_step - 1,
             CREAM,
@@ -3003,12 +3510,12 @@ class TrainingViewer:
         )
         controls_y = note_y + TYPE.text_step * 2 + 1
         for line in (
-            "SPACE PLAY/PAUSE | LEFT/RIGHT STEP",
-            "UP/DOWN/TAB EVENT | HOME RESTART",
-            "+/- SPEED | R BACK TO ANALYTICS",
+            self._tr("replay", "controls_play"),
+            self._tr("replay", "controls_events"),
+            self._tr("replay", "controls_speed"),
         ):
             self._text(
-                line,
+                self._fit_text(line, self.content_width, TYPE.annotation_scale),
                 self.content_x,
                 controls_y,
                 CREAM,
@@ -3017,7 +3524,7 @@ class TrainingViewer:
             controls_y += TYPE.text_step
         self._text(
             self._fit_text(
-                "POSITION SHOWN ONLY WHEN RECORDED FOR STEP",
+                self._tr("replay", "position_note"),
                 self.content_width,
                 TYPE.annotation_scale,
             ),
@@ -3027,7 +3534,11 @@ class TrainingViewer:
             scale=TYPE.annotation_scale,
         )
         self._text(
-            "REPLAY | R: BACK | SPACE: PLAY/PAUSE",
+            self._fit_text(
+                self._tr("replay", "footer"),
+                self.content_width,
+                TYPE.footer_scale,
+            ),
             self.content_x,
             self.footer_y,
             CREAM,
@@ -3081,7 +3592,7 @@ class TrainingViewer:
         points = (self.replay_cache or {}).get("path") or ()
         if not points:
             renderer._text(
-                "NO RECORDED MOVEMENT SAMPLES",
+                self._tr("replay", "no_movement_samples"),
                 rect.centerx,
                 rect.centery - 7,
                 (150, 140, 180),
@@ -3124,7 +3635,7 @@ class TrainingViewer:
             pygame.draw.circle(renderer.screen, RED, point, 6)
         if not replay.samples:
             renderer._text(
-                "START ONLY; NO STEP SAMPLES",
+                self._tr("replay", "start_only"),
                 rect.centerx,
                 rect.bottom - 24,
                 (150, 140, 180),
@@ -3147,26 +3658,8 @@ class TrainingViewer:
             return step_events[0]
         return None
 
-    @staticmethod
-    def _event_label(event) -> str:
-        kind = event.kind
-        if kind == "jump_start":
-            return "JUMP START"
-        if kind == "jump_release":
-            return "JUMP RELEASE"
-        if kind == "jump_landing":
-            return "JUMP LANDING"
-        if kind == "obstacle_encounter":
-            return f"OBSTACLE {str(event.outcome).upper()}"
-        if kind == "enemy_encounter":
-            return f"ENEMY {str(event.outcome).upper()}"
-        if kind == "episode_death":
-            return "DEATH"
-        if kind == "episode_completion":
-            return "STAGE COMPLETION"
-        if kind == "episode_termination":
-            return f"TERMINATION {event.reason or ''}".strip()
-        return str(kind).upper()
+    def _event_label(self, event) -> str:
+        return self._translations.event_label(event)
 
     @staticmethod
     def _event_metadata_text(event) -> str:
