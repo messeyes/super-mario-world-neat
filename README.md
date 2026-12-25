@@ -15,6 +15,9 @@ event-driven episode replay, and episode comparison without changing artifact
 formats or headless training. Milestone 2.7 also includes a typography and
 readability pass across all eleven dashboard pages and replay using larger
 pixel-font scales, wider panel layout, bounded wrapping, and the same palette.
+Milestone 2.8 localizes the complete Visual Training interface and Episode
+Replay into Brazilian Portuguese while leaving code, schemas, CLI, logs,
+identifiers, and documentation in English.
 
 Distributed training, a web frontend, and SNES emulation are not implemented.
 
@@ -57,7 +60,17 @@ All visuals and audio are original assets generated procedurally by scripts in
 
 ![Episode replay schematic](docs/screenshots/behavior_replay.png)
 
-## Current Status — Milestone 2.7 Phase 2
+Brazilian Portuguese (`pt-BR`) dashboard captures:
+
+![Visual training dashboard in Brazilian Portuguese](docs/screenshots/visual_training_pt_br.png)
+
+![Behavioral overview in Brazilian Portuguese](docs/screenshots/behavior_overview_pt_br.png)
+
+![Movement dashboard in Brazilian Portuguese](docs/screenshots/behavior_dashboard_pt_br.png)
+
+![Episode replay in Brazilian Portuguese](docs/screenshots/behavior_replay_pt_br.png)
+
+## Current Status — Milestone 2.8
 
 Stage 1 (core simulation), Stage 1.5 (retro polish and gameplay expansion),
 Milestone 2.1 (observation and action interfaces), Milestone 2.2
@@ -65,8 +78,9 @@ Milestone 2.1 (observation and action interfaces), Milestone 2.2
 Milestone 2.4 (visual training and live agent viewer), Milestone 2.5
 (training persistence and resume), Milestone 2.6 (training analytics and
 experiment management), Milestone 2.7 Phase 1 (agent behavior collection and
-analysis foundation), and Milestone 2.7 Phase 2 (behavioral dashboard and
-episode replay) are complete:
+analysis foundation), Milestone 2.7 Phase 2 (behavioral dashboard and episode
+replay), and Milestone 2.8 (Brazilian Portuguese dashboard localization) are
+complete:
 
 - Original pixel art player sprites with idle, walk, run, jump, fall, hurt,
   death, and victory animations; small, big, and fire forms.
@@ -128,7 +142,12 @@ episode replay) are complete:
 - Grouped card-based dashboard information architecture with clear gameplay/
   panel separation, current-view badges, two-line navigation hints, priority
   metric groups, titled chart axes/ticks, and visible total-generation context.
-- 324 automated tests that run with dummy SDL drivers when rendering is
+- Complete Brazilian Portuguese (`pt-BR`) Visual Training and Episode Replay
+  localization via a centralized translation catalog, with Portuguese pixel
+  glyphs, localized pattern explanations/warnings/statuses/navigation, and
+  layout adjustments for longer labels; training logic, schemas, internal
+  identifiers, CLI flags, and documentation remain English.
+- 332 automated tests that run with dummy SDL drivers when rendering is
   exercised; ordinary headless tests never open a window or initialize Pygame.
 
 ## Technologies
@@ -330,7 +349,11 @@ super-mario-world-neat/
 │   │   ├── train.py           # Headless/visual training CLI entry point
 │   │   └── visualizer/        # Optional Pygame viewer (not imported headless)
 │   │       ├── window.py      # Shared window, controls, speed, and cleanup
-│   │       ├── training_viewer.py # Paged live analytics and history dashboard
+│   │       ├── typography.py  # Centralized dashboard type scales and panel size
+│   │       ├── training_viewer.py # Localized 11-view dashboard and replay panel
+│   │       ├── translations/  # Display-only localization catalogs
+│   │       │   ├── __init__.py # Locale normalization/catalog loader
+│   │       │   └── pt_br.py   # Brazilian Portuguese UI catalog
 │   │       └── best_agent_viewer.py # In-memory best-genome playback
 │   ├── audio/
 │   │   └── audio_manager.py   # Music/SFX playback, toggles, volume, fallback
@@ -352,10 +375,10 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 324 automated tests
+├── tests/                     # 332 automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
-│   ├── capture_dashboard_screenshots.py # Renders behavior dashboard/replay PNGs
+│   ├── capture_dashboard_screenshots.py # Renders pt-BR dashboard/replay PNGs
 │   ├── generate_art.py        # Original pixel art generator
 │   └── generate_audio.py      # Original chiptune audio generator
 ├── requirements.txt
@@ -1210,10 +1233,73 @@ Verified at the default game viewport (`960×540` game + `640` panel =
 Typography tests verify every rendered text scale is at least `2`, titles use
 `3`, all text rectangles remain inside the panel, no text rectangles overlap,
 missing-data and replay views remain readable, and all views render at the
-larger height. `tools/capture_dashboard_screenshots.py` generated updated dummy-SDL snapshots:
-`visual_training.png` / `behavior_overview.png` (gameplay plus overview cards),
-`behavior_dashboard.png` (movement cards/charts), and `behavior_replay.png`
-(recorded replay panel).
+larger height. `tools/capture_dashboard_screenshots.py` generates dummy-SDL
+snapshots `visual_training_pt_br.png`, `behavior_overview_pt_br.png`,
+`behavior_dashboard_pt_br.png`, and `behavior_replay_pt_br.png`; the earlier
+English snapshots (`visual_training.png`, `behavior_overview.png`,
+`behavior_dashboard.png`, `behavior_replay.png`) are retained for history.
+
+#### Brazilian Portuguese localization (Milestone 2.8)
+
+The optional Visual Training interface and Episode Replay default to
+Brazilian Portuguese (`pt_BR`) through a display-only translation layer:
+
+```text
+src/ai/visualizer/translations/
+├── __init__.py   # DEFAULT_LOCALE, locale normalization, get_translations()
+└── pt_br.py      # Grouped UI catalog and localized pattern/warning formatters
+```
+
+- `TrainingViewer(..., locale="pt_BR")` accepts a locale (default `pt_BR`) and
+  routes user-facing labels, titles, axes, legends, warnings, statuses, hints,
+  replay messages, and pattern explanations through the catalog. Adding another
+  language only requires a sibling catalog module and locale registration; the
+  rendering architecture does not need duplicate viewers.
+- All 11 views are localized: `VISÃO GERAL`, `DESEMPENHO`, `ESPÉCIES`,
+  `DIVERSIDADE`, `EXPERIMENTOS`, `MOVIMENTO`, `SALTOS`, `OBSTÁCULOS`,
+  `INIMIGOS`, `COMPORTAMENTO`, and `COMPARAÇÃO`. Navigation shows
+  `TELA n/5` or `TELA n/11`; keyboard shortcuts are unchanged.
+- Episode Replay is localized (`REPLAY DO EPISÓDIO`, `PASSO`,
+  `PROGRESSO`, `PAUSADO`/`REPRODUZINDO`, `VELOCIDADE`, `LINHA DO TEMPO DOS
+  EVENTOS`, `POSIÇÃO REGISTRADA (ESQUEMA)`, `ESPAÇO`, `ESQ/DIR`,
+  `CIMA/BAIXO/TAB`, `HOME`, `R: VOLTAR À ANÁLISE`). Behavior is unchanged.
+- Event descriptions/outcomes, experiment status values (`CRIADO`,
+  `EM EXECUÇÃO`, `CONCLUÍDO`, `INTERROMPIDO`, `FALHOU`), player/final state
+  display values, stagnation observations, comparison compatibility warnings,
+  and stored pattern explanations are presented in Portuguese without altering
+  underlying data. Phase 1 artifacts remain byte-for-byte unchanged and valid.
+- Explicitly left in English: source identifiers, internal view names and
+  pattern IDs (`IDLE`, `BACKTRACKING`, `REPETITIVE_JUMPING`,
+  `UNNECESSARY_JUMPING`, `PROGRESSIVE_MOVEMENT`), event kinds, metadata schema
+  keys and raw enum values, experiment IDs/names/paths/fingerprints, CLI flags
+  and non-visual output, persistence schemas, developer errors/logs, and all
+  documentation. Missing comparison/artifact values stay `-` and the
+  unavailable avoidance/distance indicators stay `INDISPONÍVEL`.
+- Pixel font glyphs added (7×5 uppercase and lowercase variants): `Á á Â â Ã ã
+  À à É é Ê ê Í í Ó ó Ô ô Õ õ Ú ú Ç ç`, plus `;`, `{`, `}` for translated text.
+- Layout preserves the 960×540 gameplay viewport, 640-pixel panel, central
+  typography scales, palette, and graph styling. Longer Portuguese labels use
+  full-width metric rows, wider/tuned card splits, wrapped chart/card titles and
+  axis hints where needed, and pixel-width value fitting; Overview card widths
+  were tuned so player-state and generation-statistics lines fit without
+  clipping. Comparison keeps its two-column note (`EXIBINDO 2 DE N`) and
+  translated focused fields while API data remains complete.
+- Dedicated tests (`tests/test_dashboard_translations.py`) cover catalog
+  completeness, all 11 labels, navigation hints, internal identifiers, accented
+  glyph rendering, localized explanations/warnings/statuses/replay, unavailable
+  values, and layout containment at default and larger resolutions. Existing
+  dashboard assertions were updated to Portuguese; headless, training,
+  persistence, behavior, and CLI tests remain unchanged and green.
+- `tools/capture_dashboard_screenshots.py` now writes
+  `visual_training_pt_br.png`, `behavior_overview_pt_br.png`,
+  `behavior_dashboard_pt_br.png`, and `behavior_replay_pt_br.png`; existing
+  English screenshot files are preserved.
+
+Limitations: only `pt_BR` is implemented; undefined locales raise `ValueError`.
+Pattern IDs, metadata keys, experiment identity values/paths, logs/errors, CLI
+output, and documentation are intentionally not translated. The replay remains
+an event-driven vertical schematic, and comparison displays two episode columns
+at a time while retaining all episodes in its data model.
 
 #### Grouped layout, cards, and chart axes (UI organization refinement)
 
@@ -1679,12 +1765,17 @@ Integration configuration.
     deterministic event-driven episode replay, movement/jump/obstacle/enemy/
     behavior/comparison dashboard pages, selection/navigation controls,
     compatibility-preserving docs/tests, and bounded visualization caches.
-11. **Milestone 2.7 Phase 3 (future):** behavior artifact retention/pruning
+11. **Milestone 2.8 (complete):** Brazilian Portuguese localization of all 11
+    Visual Training views and Episode Replay, centralized locale catalog,
+    accented pixel-font glyphs, layout adjustments for longer Portuguese labels,
+    localized warnings/explanations/statuses/navigation, tests, and pt-BR
+    screenshots; technical identifiers/schemas/CLI/docs remain English.
+12. **Milestone 2.7 Phase 3 (future):** behavior artifact retention/pruning
     policies and richer aggregate analysis; full-world replay would require
     optional additive state snapshots.
-12. **Stage 3:** evolve additional mechanics and level complexity for training.
-13. **Stage 4:** move the environment closer to the original game.
-14. **Stage 5:** integrate a SNES emulator for memory reading and control.
+13. **Stage 3:** evolve additional mechanics and level complexity for training.
+14. **Stage 4:** move the environment closer to the original game.
+15. **Stage 5:** integrate a SNES emulator for memory reading and control.
 
 Web frontends, distributed/parallel training, multi-stage automatic training,
 and SNES emulation remain intentionally out of scope for the current milestone.

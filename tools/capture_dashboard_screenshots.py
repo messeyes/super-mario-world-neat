@@ -224,10 +224,10 @@ def main() -> int:
         viewer.window.renderer.draw(env)
         viewer._draw_side_panel()
         pygame.image.save(
-            viewer.window.screen, str(OUTPUT / "visual_training.png")
+            viewer.window.screen, str(OUTPUT / "visual_training_pt_br.png")
         )
         pygame.image.save(
-            viewer.window.screen, str(OUTPUT / "behavior_overview.png")
+            viewer.window.screen, str(OUTPUT / "behavior_overview_pt_br.png")
         )
         viewer.compare_behaviors(
             [
@@ -250,7 +250,7 @@ def main() -> int:
         viewer.window.renderer.draw(env)
         viewer._draw_side_panel()
         pygame.image.save(
-            viewer.window.screen, str(OUTPUT / "behavior_dashboard.png")
+            viewer.window.screen, str(OUTPUT / "behavior_dashboard_pt_br.png")
         )
         replay = viewer.start_replay(behavior)
         assert replay is not None, viewer.replay_error
@@ -259,7 +259,7 @@ def main() -> int:
         viewer.window.renderer.draw(env)
         viewer._draw_side_panel()
         pygame.image.save(
-            viewer.window.screen, str(OUTPUT / "behavior_replay.png")
+            viewer.window.screen, str(OUTPUT / "behavior_replay_pt_br.png")
         )
     finally:
         viewer.close()
