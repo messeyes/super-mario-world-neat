@@ -15,6 +15,7 @@ from ai.evolution import GenerationStats
 from ai.population_manager import PopulationManager
 from ai.visualizer.training_viewer import (
     DASHBOARD_VIEWS,
+    VIEWS,
     TrainingViewer,
 )
 from ai.visualizer.typography import DEFAULT_TYPOGRAPHY as TYPE
@@ -251,3 +252,140 @@ def test_all_views_render_without_clipping_at_larger_resolution(
             renderer._text = original
     finally:
         viewer.close()
+
+
+def test_grouped_information_cards_chart_axes_and_navigation_hints(
+    small_neat_config,
+):
+    viewer = TrainingViewer(load_config(), fps=120)
+    try:
+        _seed_viewer(viewer, small_neat_config)
+        viewer.set_total_generations(10)
+        assert viewer.window.renderer.width == 960
+        assert viewer.panel_rect.x > viewer.window.renderer.width
+        records, renderer, original = _record_renderer_text(viewer)
+        try:
+            expected = {
+                "overview": (
+                    "CURRENT AGENT",
+                    "TRAINING",
+                    "EPISODE STATUS",
+                    "GENERATION STATISTICS",
+                    "FITNESS & PROGRESS HISTORY",
+                    "TOTAL GENERATIONS",
+                ),
+                "fitness": (
+                    "FITNESS SUMMARY",
+                    "TRENDS & COMPLETION",
+                    "FITNESS BY GENERATION",
+                ),
+                "species": (
+                    "SPECIES SUMMARY",
+                    "SPECIES COUNT HISTORY",
+                    "LATEST SPECIES",
+                ),
+                "diversity": (
+                    "COMPLEXITY SUMMARY",
+                    "STRUCTURAL DIVERSITY",
+                    "COMPLEXITY HISTORY",
+                    "STAGNATION OBSERVATIONS",
+                ),
+                "experiments": (
+                    "EXPERIMENT IDENTITY",
+                    "RUN RESULTS & CONFIGURATION",
+                    "CHECKPOINT & STORAGE",
+                ),
+                "movement": (
+                    "MOVEMENT METRICS",
+                    "HORIZONTAL POSITION BY STEP",
+                    "HORIZONTAL VELOCITY BY STEP",
+                    "DIRECTION TIMELINE",
+                    "X:STEP Y:POSITION",
+                ),
+                "jumps": (
+                    "JUMP METRICS",
+                    "JUMP EVENT TIMELINE",
+                    "JUMP DURATIONS",
+                    "JUMP DISPLACEMENTS",
+                ),
+                "obstacles": (
+                    "OBSTACLE OUTCOMES",
+                    "OBSTACLE ENCOUNTER TIMELINE",
+                    "ENCOUNTER DISTANCE DISTRIBUTION",
+                ),
+                "enemies": (
+                    "ENEMY INTERACTIONS",
+                    "ENEMY ENCOUNTER TIMELINE",
+                    "ENEMY ENCOUNTER DISTANCE DISTRIBUTION",
+                ),
+                "behavior": ("BEHAVIOR PATTERNS", "DETECTED PATTERNS:"),
+                "comparison": ("EPISODE COMPARISON", "Fitness"),
+            }
+            for view in DASHBOARD_VIEWS:
+                records.clear()
+                viewer.set_view(view)
+                rendered = "\n".join(text for text, _, _ in records)
+                for marker in expected[view]:
+                    assert marker in rendered, (view, marker, rendered)
+                assert "TAB/ARROWS: PAGE" in rendered
+                assert "PGUP/PGDN: ALL" in rendered
+                assert "ENTER: REPLAY" in rendered
+                assert "A: COMPARE" in rendered
+                total_views = len(VIEWS) if view in VIEWS else len(DASHBOARD_VIEWS)
+                assert (
+                    f"VIEW {DASHBOARD_VIEWS.index(view) + 1}/{total_views}: "
+                    f"{view.upper()}"
+                ) in rendered
+                _assert_records_fit(viewer, records)
+        finally:
+            renderer._text = original
+    finally:
+        viewer.close()
+
+
+def test_replay_panel_navigation_and_controls_remain_visible():
+    viewer = TrainingViewer(load_config(), fps=120)
+    try:
+        assert viewer.start_replay(rich_behavior()) is not None
+        records, renderer, original = _record_renderer_text(viewer)
+        try:
+            viewer._draw_side_panel()
+            rendered = "\n".join(text for text, _, _ in records)
+            for marker in (
+                "EPISODE REPLAY",
+                "STEP: 0/5",
+                "PAUSED | SPEED: 1X",
+                "EVENT TIMELINE",
+                "RECORDED POSITION SCHEMATIC",
+                "SPACE PLAY/PAUSE | LEFT/RIGHT STEP",
+                "UP/DOWN/TAB EVENT | HOME RESTART",
+                "+/- SPEED | R BACK TO ANALYTICS",
+                "REPLAY | R: BACK | SPACE: PLAY/PAUSE",
+            ):
+                assert marker in rendered, marker
+            _assert_records_fit(viewer, records)
+        finally:
+            renderer._text = original
+    finally:
+        viewer.close()
+
+
+def test_training_reporter_observer_receives_total_generation_count(
+    small_neat_config, tmp_path
+):
+    from ai.evolution import EvolutionTrainer
+
+    class Observer:
+        total = None
+
+        def set_total_generations(self, value):
+            self.total = value
+
+    observer = Observer()
+    EvolutionTrainer(
+        small_neat_config,
+        generations=4,
+        checkpoint_dir=tmp_path / "total-generations",
+        observer=observer,
+    )
+    assert observer.total == 4

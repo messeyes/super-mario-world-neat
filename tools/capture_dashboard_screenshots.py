@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "src"))
 
 import pygame
 
+from ai.evolution import GenerationStats
 from ai.behavior import (
     LoadedBehaviorEpisode,
     MovementEvent,
@@ -167,7 +168,67 @@ def main() -> int:
     viewer = TrainingViewer(config, fps=60)
     try:
         viewer.window.renderer.draw(env)
+        viewer.generation = 2
+        viewer.total_genomes = 100
+        viewer.evaluated = 100
+        viewer.current_genome_key = 7
+        viewer.current_fitness = 42.5
+        viewer.current_progress = 0.75
+        viewer.current_timesteps = 120
+        viewer.current_max_steps = 120
+        viewer.current_distance = 384.0
+        viewer.current_player_state = "SMALL"
+        viewer.current_final_state = "COMPLETED"
+        viewer.current_completed = True
+        viewer.current_died = False
+        viewer.best_fitness = 42.5
+        viewer.mean_fitness = 24.75
+        viewer.best_progress = 0.75
+        viewer.completed = 1
+        viewer.species_count = 3
+        viewer.set_total_generations(10)
+        viewer.load_history(
+            [
+                GenerationStats(
+                    generation=index,
+                    best_fitness=10.0 + index * 12.5,
+                    mean_fitness=5.0 + index * 7.0,
+                    min_fitness=1.0,
+                    species_count=2 + index,
+                    evaluated=100,
+                    best_progress=0.25 + index * 0.2,
+                    completed=index,
+                )
+                for index in range(4)
+            ]
+        )
+        viewer.set_experiment(
+            {
+                "id": "behavior-demo",
+                "name": "Behavior Demo",
+                "status": "RUNNING",
+                "generations_executed": 3,
+                "seed": 7,
+                "env_seed": 7,
+                "max_steps": 120,
+                "best_fitness": 42.5,
+                "best_progress": 0.75,
+                "neat_config_fingerprint": "abcdef1234567890",
+                "latest_checkpoint": "neat-checkpoint-3",
+                "checkpoint_dir": "checkpoints/behavior-demo",
+                "training_config": {"population_size": 100},
+            }
+        )
         viewer.set_loaded_episode(loaded)
+        viewer.set_view("overview")
+        viewer.window.renderer.draw(env)
+        viewer._draw_side_panel()
+        pygame.image.save(
+            viewer.window.screen, str(OUTPUT / "visual_training.png")
+        )
+        pygame.image.save(
+            viewer.window.screen, str(OUTPUT / "behavior_overview.png")
+        )
         viewer.compare_behaviors(
             [
                 {

@@ -51,6 +51,8 @@ All visuals and audio are original assets generated procedurally by scripts in
 
 ![Best agent playback](docs/screenshots/best_agent.png)
 
+![Behavioral dashboard overview](docs/screenshots/behavior_overview.png)
+
 ![Behavioral dashboard movement view](docs/screenshots/behavior_dashboard.png)
 
 ![Episode replay schematic](docs/screenshots/behavior_replay.png)
@@ -123,7 +125,10 @@ episode replay) are complete:
   eleven analysis pages and replay, with a wider 640-pixel panel, dynamic
   graph sizing, pixel-width wrapping/fitting, value-colored metrics, and updated
   behavior dashboard/replay screenshots.
-- 321 automated tests that run with dummy SDL drivers when rendering is
+- Grouped card-based dashboard information architecture with clear gameplay/
+  panel separation, current-view badges, two-line navigation hints, priority
+  metric groups, titled chart axes/ticks, and visible total-generation context.
+- 324 automated tests that run with dummy SDL drivers when rendering is
   exercised; ordinary headless tests never open a window or initialize Pygame.
 
 ## Technologies
@@ -347,7 +352,7 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 321 automated tests
+├── tests/                     # 324 automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
 │   ├── capture_dashboard_screenshots.py # Renders behavior dashboard/replay PNGs
@@ -1205,9 +1210,61 @@ Verified at the default game viewport (`960×540` game + `640` panel =
 Typography tests verify every rendered text scale is at least `2`, titles use
 `3`, all text rectangles remain inside the panel, no text rectangles overlap,
 missing-data and replay views remain readable, and all views render at the
-larger height. `tools/capture_dashboard_screenshots.py` generated
-`docs/screenshots/behavior_dashboard.png` and `behavior_replay.png` with dummy
-SDL rendering; these are optional visual snapshots and not runtime assets.
+larger height. `tools/capture_dashboard_screenshots.py` generated updated dummy-SDL snapshots:
+`visual_training.png` / `behavior_overview.png` (gameplay plus overview cards),
+`behavior_dashboard.png` (movement cards/charts), and `behavior_replay.png`
+(recorded replay panel).
+
+#### Grouped layout, cards, and chart axes (UI organization refinement)
+
+The game viewport remains **960×540** and is never covered by dashboard elements.
+The 640-pixel information panel starts to the right of the game renderer, with a
+visible border/margin separating gameplay from analysis. Inside the panel, dark
+card surfaces with subtle warm borders group related information; gold card
+titles establish hierarchy and primary values remain color-coded.
+
+- Header: title on the left and current view badge on the right (for example
+  `VIEW 6/11: MOVEMENT`), so the active page is always identifiable.
+- Footer: two compact larger-type navigation lines cover page switching
+  (`TAB/ARROWS`, `PGUP/PGDN`, `1–9,0,C`), generation/episode selection, replay
+  opening, and comparison addition. Replay keeps its own navigation/control
+  lines and footer.
+- **OVERVIEW** cards: `CURRENT AGENT` (genome, fitness, progress, steps,
+  distance, player state), `TRAINING` (generation, total generations,
+  population, evaluated), `EPISODE STATUS` (alive/dead, completed, duration),
+  `GENERATION STATISTICS` (best/mean fitness, best progress, completion,
+  species), and a full-width `FITNESS & PROGRESS HISTORY` chart. Total
+  generations comes from the trainer/observer plan without altering reporter
+  event signatures, falling back to stored experiment metadata or `-`.
+- **FITNESS:** `FITNESS SUMMARY`, secondary `TRENDS & COMPLETION`, then a large
+  fitness chart.
+- **SPECIES:** summary metrics, `SPECIES COUNT HISTORY` chart, and a dedicated
+  `LATEST SPECIES` card; unavailable analytics remain explicit placeholders.
+- **DIVERSITY:** side-by-side `COMPLEXITY SUMMARY` and `STRUCTURAL DIVERSITY`
+  cards, `COMPLEXITY HISTORY` chart, and `STAGNATION OBSERVATIONS` card.
+- **EXPERIMENTS:** `EXPERIMENT IDENTITY`, `RUN RESULTS & CONFIGURATION`, and a
+  wrapping `CHECKPOINT & STORAGE` card; no training/experiment semantics changed.
+- **MOVEMENT:** grouped movement metrics (primary displacement/distance, speed,
+  movement counts, efficiency) followed by titled position, velocity, and
+  direction-timeline charts with `R/I/L` rows and count summary.
+- **JUMPS:** `JUMP METRICS` (including outcomes summary), jump-event timeline,
+  and side-by-side duration/displacement distributions with numeric axes.
+- **OBSTACLES:** grouped outcome/rate/distance metrics, obstacle timeline,
+  encounter-distance distribution, and explicit unavailable-rate note.
+- **ENEMIES:** grouped interaction/distance/avoidance metrics, explicit
+  no-collision warning, enemy timeline, and distance distribution.
+- **BEHAVIOR:** dedicated `BEHAVIOR PATTERNS` card with summary and
+  detected/not-detected patterns, occurrence steps/counts, explanations, and
+  supporting metrics.
+- **COMPARISON:** `EPISODE COMPARISON` table card for core metrics and a
+  separate warnings card; existing comparison calculations/API are unchanged.
+
+Charts retain existing data/scales and now include borders, highlighted x/y
+axes, tick marks, numeric tick labels, a descriptive title with `(X:... Y:...)`
+axis hints, readable legends (placed on a second line when needed), and larger
+margins/plot areas. Axis label precision adapts to fit readable width rather
+than clipping values. Card layouts use pixel-width fit/wrap helpers; every
+rendered text rectangle is tested to stay inside the panel without overlapping.
 
 ### Checkpoints, metadata, and saved best genomes
 

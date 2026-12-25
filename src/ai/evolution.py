@@ -352,6 +352,9 @@ class EvolutionTrainer:
                     )
                 except TypeError:
                     loader(history)
+            total_setter = getattr(observer, "set_total_generations", None)
+            if callable(total_setter):
+                total_setter(len(history) + self.generations)
             setter = getattr(observer, "set_experiment", None)
             if callable(setter) and self.experiment is not None:
                 setter(dict(self.experiment.record))
