@@ -12,7 +12,9 @@ deterministic episode behavior events, movement/jump/obstacle/enemy metrics,
 explainable behavior pattern heuristics, and atomic behavior artifacts.
 Phase 2 extends the optional Pygame dashboard with behavioral analytics pages,
 event-driven episode replay, and episode comparison without changing artifact
-formats or headless training.
+formats or headless training. Milestone 2.7 also includes a typography and
+readability pass across all eleven dashboard pages and replay using larger
+pixel-font scales, wider panel layout, bounded wrapping, and the same palette.
 
 Distributed training, a web frontend, and SNES emulation are not implemented.
 
@@ -48,6 +50,12 @@ All visuals and audio are original assets generated procedurally by scripts in
 ![Visual training viewer](docs/screenshots/visual_training.png)
 
 ![Best agent playback](docs/screenshots/best_agent.png)
+
+![Behavioral dashboard overview](docs/screenshots/behavior_overview.png)
+
+![Behavioral dashboard movement view](docs/screenshots/behavior_dashboard.png)
+
+![Episode replay schematic](docs/screenshots/behavior_replay.png)
 
 ## Current Status — Milestone 2.7 Phase 2
 
@@ -113,7 +121,14 @@ episode replay) are complete:
   with timeline navigation and playback controls, multiple-episode comparison
   with compatibility warnings, and six new dashboard pages (Movement, Jumps,
   Obstacles, Enemies, Behavior, Comparison) preserving the original five pages.
-- 316 automated tests that run with dummy SDL drivers when rendering is
+- Larger, consistently configured pixel-font dashboard typography across all
+  eleven analysis pages and replay, with a wider 640-pixel panel, dynamic
+  graph sizing, pixel-width wrapping/fitting, value-colored metrics, and updated
+  behavior dashboard/replay screenshots.
+- Grouped card-based dashboard information architecture with clear gameplay/
+  panel separation, current-view badges, two-line navigation hints, priority
+  metric groups, titled chart axes/ticks, and visible total-generation context.
+- 324 automated tests that run with dummy SDL drivers when rendering is
   exercised; ordinary headless tests never open a window or initialize Pygame.
 
 ## Technologies
@@ -337,9 +352,10 @@ super-mario-world-neat/
 │   │   ├── renderer.py        # Parallax world, sprites, HUD, and screens
 │   │   └── sprites.py         # Sprite sheet loading and animation helpers
 │   └── main.py                # Menu/session flow and fixed-timestep loop
-├── tests/                     # 316 automated tests
+├── tests/                     # 324 automated tests
 ├── tools/
 │   ├── capture_screenshots.py # Renders real screenshots with dummy SDL video
+│   ├── capture_dashboard_screenshots.py # Renders behavior dashboard/replay PNGs
 │   ├── generate_art.py        # Original pixel art generator
 │   └── generate_audio.py      # Original chiptune audio generator
 ├── requirements.txt
@@ -1162,7 +1178,93 @@ Known replay limitations: only recorded coordinates/events can be shown; no
 level/obstacle/enemy geometry animation, player form/lives, camera motion, or
 action reconstruction is claimed. Comparison is limited to available behavior
 metrics plus optional external fitness/progress; it is single-process and does
-not scan raw timelines for unselected episodes.
+not scan raw timelines for unselected episodes. The comparison dashboard shows
+up to two episode columns side by side with a `SHOWING 2 OF N` note when more
+episodes are present; the comparison API retains every episode.
+
+#### Typography, layout, and resolution (Milestone 2.7 Phase 3)
+
+Dashboard typography is centralized in `ai.visualizer.typography.DashboardTypography`:
+
+| Element | Before | After |
+| --- | --- | --- |
+| Dashboard/replay title | scale `2` (14 px glyph height) | scale `3` (21 px) |
+| Section headings, metric labels, metric values, annotations, graph legends, footer | mostly scale `1` (7 px) | scale `2` (14 px) |
+| Metric labels vs values | same color/line | labels cream, values gold/cyan/green/red per meaning |
+| Panel width | `320` (window `1280×540`) | `640` (default training window `1600×540`; game viewport remains `960×540`) |
+
+All eleven views (`OVERVIEW`, `FITNESS`, `SPECIES`, `DIVERSITY`,
+`EXPERIMENTS`, `MOVEMENT`, `JUMPS`, `OBSTACLES`, `ENEMIES`, `BEHAVIOR`,
+`COMPARISON`) and the replay panel use the larger scales; no page retains the
+original scale-1 body text. Layout now uses a shared row grid, dynamic panel
+height from the configured game window, anchored navigation footer, wider
+graphs, pixel-width text wrapping for long values/warnings/explanations, and
+pixel-fit truncation with `..` only when a value cannot fit. Existing color
+palette, dark panel, gold titles, graph styling, controls, and navigation
+semantics are unchanged. `VisualWindow` still defaults to panel width `320`
+for direct legacy callers and accepts explicit `panel_width`; `TrainingViewer`
+requests `640`.
+
+Verified at the default game viewport (`960×540` game + `640` panel =
+`1600×540`) and at a larger `1280×720` game configuration (`1920×720` window).
+Typography tests verify every rendered text scale is at least `2`, titles use
+`3`, all text rectangles remain inside the panel, no text rectangles overlap,
+missing-data and replay views remain readable, and all views render at the
+larger height. `tools/capture_dashboard_screenshots.py` generated updated dummy-SDL snapshots:
+`visual_training.png` / `behavior_overview.png` (gameplay plus overview cards),
+`behavior_dashboard.png` (movement cards/charts), and `behavior_replay.png`
+(recorded replay panel).
+
+#### Grouped layout, cards, and chart axes (UI organization refinement)
+
+The game viewport remains **960×540** and is never covered by dashboard elements.
+The 640-pixel information panel starts to the right of the game renderer, with a
+visible border/margin separating gameplay from analysis. Inside the panel, dark
+card surfaces with subtle warm borders group related information; gold card
+titles establish hierarchy and primary values remain color-coded.
+
+- Header: title on the left and current view badge on the right (for example
+  `VIEW 6/11: MOVEMENT`), so the active page is always identifiable.
+- Footer: two compact larger-type navigation lines cover page switching
+  (`TAB/ARROWS`, `PGUP/PGDN`, `1–9,0,C`), generation/episode selection, replay
+  opening, and comparison addition. Replay keeps its own navigation/control
+  lines and footer.
+- **OVERVIEW** cards: `CURRENT AGENT` (genome, fitness, progress, steps,
+  distance, player state), `TRAINING` (generation, total generations,
+  population, evaluated), `EPISODE STATUS` (alive/dead, completed, duration),
+  `GENERATION STATISTICS` (best/mean fitness, best progress, completion,
+  species), and a full-width `FITNESS & PROGRESS HISTORY` chart. Total
+  generations comes from the trainer/observer plan without altering reporter
+  event signatures, falling back to stored experiment metadata or `-`.
+- **FITNESS:** `FITNESS SUMMARY`, secondary `TRENDS & COMPLETION`, then a large
+  fitness chart.
+- **SPECIES:** summary metrics, `SPECIES COUNT HISTORY` chart, and a dedicated
+  `LATEST SPECIES` card; unavailable analytics remain explicit placeholders.
+- **DIVERSITY:** side-by-side `COMPLEXITY SUMMARY` and `STRUCTURAL DIVERSITY`
+  cards, `COMPLEXITY HISTORY` chart, and `STAGNATION OBSERVATIONS` card.
+- **EXPERIMENTS:** `EXPERIMENT IDENTITY`, `RUN RESULTS & CONFIGURATION`, and a
+  wrapping `CHECKPOINT & STORAGE` card; no training/experiment semantics changed.
+- **MOVEMENT:** grouped movement metrics (primary displacement/distance, speed,
+  movement counts, efficiency) followed by titled position, velocity, and
+  direction-timeline charts with `R/I/L` rows and count summary.
+- **JUMPS:** `JUMP METRICS` (including outcomes summary), jump-event timeline,
+  and side-by-side duration/displacement distributions with numeric axes.
+- **OBSTACLES:** grouped outcome/rate/distance metrics, obstacle timeline,
+  encounter-distance distribution, and explicit unavailable-rate note.
+- **ENEMIES:** grouped interaction/distance/avoidance metrics, explicit
+  no-collision warning, enemy timeline, and distance distribution.
+- **BEHAVIOR:** dedicated `BEHAVIOR PATTERNS` card with summary and
+  detected/not-detected patterns, occurrence steps/counts, explanations, and
+  supporting metrics.
+- **COMPARISON:** `EPISODE COMPARISON` table card for core metrics and a
+  separate warnings card; existing comparison calculations/API are unchanged.
+
+Charts retain existing data/scales and now include borders, highlighted x/y
+axes, tick marks, numeric tick labels, a descriptive title with `(X:... Y:...)`
+axis hints, readable legends (placed on a second line when needed), and larger
+margins/plot areas. Axis label precision adapts to fit readable width rather
+than clipping values. Card layouts use pixel-width fit/wrap helpers; every
+rendered text rectangle is tested to stay inside the panel without overlapping.
 
 ### Checkpoints, metadata, and saved best genomes
 
@@ -1281,8 +1383,9 @@ pickle loading safe for untrusted files.
 
 The optional visualizer lives in `src/ai/visualizer/` and is intentionally
 isolated from fitness, evaluation, and evolution logic. It reuses the existing
-game `Renderer` on an external surface sized for the game view plus a 320-pixel
-side panel. It controls Pygame initialization and shutdown, and keeps no
+game `Renderer` on an external surface sized for the game view plus the
+TrainingViewer's 640-pixel side panel (`VisualWindow` retains a 320-pixel
+default for direct legacy callers). It controls Pygame initialization and shutdown, and keeps no
 references to finished environments or agents. Headless runs never import
 Pygame or the visualizer modules.
 

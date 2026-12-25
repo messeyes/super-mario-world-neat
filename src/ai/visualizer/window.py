@@ -19,17 +19,22 @@ class VisualWindow:
         *,
         fps: int = DEFAULT_FPS,
         title: str = DEFAULT_TITLE,
+        panel_width: int = PANEL_WIDTH,
     ):
         if isinstance(fps, bool) or not isinstance(fps, int):
             raise TypeError("fps must be an int")
         if fps <= 0:
             raise ValueError("fps must be positive")
+        if isinstance(panel_width, bool) or not isinstance(panel_width, int):
+            raise TypeError("panel_width must be an int")
+        if panel_width <= 0:
+            raise ValueError("panel_width must be positive")
         self.config = config
         self.fps = fps
-        self.width = config.window.width + PANEL_WIDTH
+        self.width = config.window.width + panel_width
         self.height = config.window.height
         self.panel_x = config.window.width
-        self.panel_width = PANEL_WIDTH
+        self.panel_width = panel_width
         self.speeds = SPEEDS
         self.speed_index = DEFAULT_SPEED_INDEX
         self.paused = False

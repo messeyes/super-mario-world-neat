@@ -50,3 +50,26 @@
 - [ ] Update README with views, navigation, artifact selection, replay controls/fidelity, comparison, compatibility, performance, and limitations.
 - [ ] Run full pytest suite plus headless subprocess import checks and real CLI behavior-artifact smoke.
 - [ ] Commit logical Conventional Commits; do not merge or open a pull request.
+
+## Phase 3 — Dashboard Typography & Readability
+
+**Goal:** Make every dashboard page and replay panel significantly more legible while keeping the existing pixel-art palette, hierarchy, functionality, and keyboard controls.
+
+- Centralized `DashboardTypography` constants in `src/ai/visualizer/typography.py`: title scale `3` (21 px glyph height, previously `2`/14 px), headings/labels/values/annotations/legends/footer scale `2` (14 px, previously mostly `1`/7 px).
+- Expanded the TrainingViewer panel from `320` to `640` logical pixels (default visual-training window `1600×540`; game viewport remains `960×540`). `VisualWindow` keeps its legacy `320` default for direct callers and accepts explicit `panel_width`.
+- Added value-colored metric rows (labels cream, values gold/cyan/green/red) while preserving existing captured text and API behavior.
+- Rewrote all eleven panel layouts plus replay to use dynamic panel bounds, a shared row/line grid, pixel-width wrapping, pixel-fit truncation, larger graph legends/annotations, and footer anchoring. The comparison view displays full readable labels, up to two episode columns, unavailable values as `-`, and compatibility warnings.
+- Added `tests/test_dashboard_typography.py` covering all eleven views, replay metadata placement, missing-data views, bounded typography, contained/non-overlapping text, and larger `1280×720` game resolution.
+- Added `|`, `[`, and `]` pixel glyphs for keyboard/navigation hints.
+- Added `tools/capture_dashboard_screenshots.py` and refreshed `docs/screenshots/behavior_dashboard.png` and `behavior_replay.png` using dummy SDL drivers.
+- No training, evaluation, fitness, behavior collection, artifact schema, replay state, comparison, experiment, checkpoint, or headless import behavior changed.
+
+## Phase 4 — UI Organization: Gameplay, Cards, and Chart Axes
+
+- Preserved the 960×540 gameplay viewport and 640-pixel information panel with separation margin; added title-row view badge and two-line navigation hint footer.
+- Added reusable card/metric/chart helpers in `TrainingViewer`: grouped metric cards, value-colored metrics, titled chart cards, x/y axis lines, tick marks, adaptive tick labels, legends, empty states, and pixel-fit text.
+- Reorganized all five original and six behavioral views into labeled cards: Training/Current Agent/Episode Status/Generation Statistics, Fitness summary/trends, Species summary/history/latest, Complexity/Structural Diversity/Stagnation, Experiment identity/results/storage, Movement metrics/charts, Jump metrics/timeline/distributions, Obstacle/Enemy metrics/timeline/distribution, Behavior patterns, and Comparison table/warnings.
+- Total generations is supplied through an optional observer `set_total_generations` hook (existing reporter callbacks unchanged) with stored-metadata fallback.
+- Replay keeps all controls and separates event/position/metadata lines with consistent spacing before the recorded-position schematic.
+- Added grouping/axis/footer/replay tests and regenerated dummy-SDL screenshots: `visual_training.png`, `behavior_overview.png`, `behavior_dashboard.png`, `behavior_replay.png`.
+- No training, fitness, evolution, behavior collection/persistence, replay semantics, comparison, checkpoint, experiment, or headless import behavior changed.
