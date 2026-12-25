@@ -110,68 +110,70 @@ def test_behavior_views_render_metrics_from_loaded_episode():
             (
                 "movement",
                 (
-                    "TOTAL H DISPLACEMENT:",
-                    "TOTAL HORIZONTAL DISTANCE:",
-                    "AVG H VELOCITY:",
-                    "MAX H VELOCITY:",
-                    "MOVING STEPS:",
-                    "IDLE STEPS:",
-                    "BACKWARD STEPS:",
-                    "MOVEMENT EFFICIENCY:",
-                    "HORIZONTAL POSITION BY STEP",
-                    "HORIZONTAL VELOCITY BY STEP",
-                    "DIRECTION TIMELINE",
-                    "MOVING ",
+                    "DESLOCAMENTO TOTAL:",
+                    "DISTÂNCIA TOTAL:",
+                    "VELOCIDADE MÉDIA:",
+                    "VELOCIDADE MÁXIMA:",
+                    "PASSOS EM MOVIMENTO:",
+                    "PASSOS PARADOS:",
+                    "PASSOS PARA TRÁS:",
+                    "EFICIÊNCIA DO MOVIMENTO:",
+                    "POSIÇÃO HORIZONTAL POR PASSO",
+                    "VELOCIDADE HORIZONTAL POR PASSO",
+                    "LINHA DO TEMPO DA DIREÇÃO",
+                    "EM MOVIMENTO ",
                 ),
             ),
             (
                 "jumps",
                 (
-                    "TOTAL JUMPS: 1",
-                    "LANDED JUMPS: 1",
-                    "UNLANDED JUMPS: 0",
-                    "AVG LANDED DURATION: 3.0000",
-                    "MAX DURATION: 3",
-                    "AVG LANDED X DISPLACEMENT: 40.0000",
-                    "JUMP FREQUENCY:",
-                    "JUMP EVENT TIMELINE",
-                    "OUTCOMES: LANDED 1 | UNLANDED 0",
+                    "TOTAL DE SALTOS: 1",
+                    "SALTOS COM ATERRISSAGEM: 1",
+                    "SALTOS SEM ATERRISSAGEM: 0",
+                    "DURAÇÃO MÉDIA COM ATERRISSAGEM: 3.0000",
+                    "DURAÇÃO MÁXIMA: 3",
+                    "DESLOCAMENTO MÉDIO DO SALTO: 40.0000",
+                    "FREQUÊNCIA DE SALTOS:",
+                    "LINHA DO TEMPO DOS SALTOS",
+                    "RESULTADOS DOS SALTOS: ATER. 1 | SEM ATER. 0",
                 ),
             ),
             (
                 "obstacles",
                 (
-                    "ENCOUNTERS: 1",
-                    "PASSED: 1",
-                    "COLLISIONS: 0",
-                    "UNRESOLVED: 0",
-                    "PASS RATE: 1.0000",
-                    "COLLISION RATE: 0.0000",
-                    "OBSTACLE ENCOUNTER TIMELINE",
+                    "ENCONTROS COM OBSTÁCULOS: 1",
+                    "SUPERADOS: 1",
+                    "COLISÕES: 0",
+                    "NÃO DETERMINADOS: 0",
+                    "TAXA DE SUPERAÇÃO: 1.0000",
+                    "TAXA DE COLISÃO: 0.0000",
+                    "LINHA DO TEMPO DOS ENCONTROS",
                 ),
             ),
             (
                 "enemies",
                 (
-                    "ENCOUNTERS: 1",
-                    "CONFIRMED COLLISIONS: 0",
-                    "STOMPS: 0",
-                    "DAMAGE COLLISIONS: 0",
-                    "NO-COLLISION ENCOUNTERS: 1",
-                    "OTHER INTERACTIONS: 0",
-                    "UNRESOLVED: 0",
-                    "CONFIRMED AVOIDANCES: UNAVAILABLE",
-                    "NO-COLLISION IS NOT INTENTIONAL AVOIDANCE",
+                    "ENCONTROS COM INIMIGOS: 1",
+                    "COLISÕES CONFIRMADAS: 0",
+                    "INIMIGOS DERROTADOS POR SALTO: 0",
+                    "DANO RECEBIDO: 0",
+                    "SEM COLISÃO: 1",
+                    "OUTRAS INTERAÇÕES: 0",
+                    "NÃO DETERMINADOS: 0",
+                    "DESVIOS CONFIRMADOS: INDISPONÍVEL",
+                    "SEM COLISÃO NÃO É DESVIO INTENCIONAL",
                 ),
             ),
         ):
             captured.clear()
             viewer.set_view(view)
-            rendered = "\n".join(captured)
+            rendered = " ".join(" ".join(captured).split())
             for text in expected:
                 assert text in rendered, (view, text, rendered)
-            assert view.upper() in rendered
-            assert f"VIEW {DASHBOARD_VIEWS.index(view) + 1}/11:" in rendered
+            from ai.visualizer.translations.pt_br import VIEW_LABELS
+
+            assert VIEW_LABELS[view] in rendered
+            assert f"TELA {DASHBOARD_VIEWS.index(view) + 1}/11:" in rendered
     finally:
         viewer.close()
 
@@ -182,22 +184,22 @@ def test_behavior_pattern_view_distinguishes_detected_not_detected_and_unavailab
         captured = _capture(viewer)
         viewer.set_view("behavior")
         unavailable = "\n".join(captured)
-        assert "NO BEHAVIOR EPISODE AVAILABLE" in unavailable
+        assert "NENHUM EPISÓDIO DE COMPORTAMENTO DISPONÍVEL" in unavailable
 
         viewer.set_loaded_episode(_idle_behavior())
         captured.clear()
         viewer.set_view("behavior")
-        rendered = "\n".join(captured)
-        assert "IDLE: DETECTED x1 | STEPS 1-32" in rendered
+        rendered = " ".join(" ".join(captured).split())
+        assert "IDLE: DETECTADO x1 | PASSOS 1-32" in rendered
         assert "EXPLANATION" in rendered.upper() or "IDLE" in rendered
-        assert "METRICS:" in rendered or "idle_steps=32" in rendered
+        assert "MÉTRICAS DE APOIO:" in rendered or "idle_steps=32" in rendered
         for identifier in (
             "BACKTRACKING",
             "REPETITIVE_JUMPING",
             "UNNECESSARY_JUMPING",
             "PROGRESSIVE_MOVEMENT",
         ):
-            assert f"{identifier}: NOT DETECTED" in rendered
+            assert f"{identifier}: NÃO DETECTADO" in rendered
     finally:
         viewer.close()
 
@@ -211,11 +213,11 @@ def test_missing_and_corrupt_behavior_artifacts_display_clearly(
         for view in BEHAVIOR_VIEWS:
             captured.clear()
             viewer.set_view(view)
-            rendered = "\n".join(captured)
+            rendered = " ".join(" ".join(captured).split())
             if view == "comparison":
-                assert "NO EPISODES SELECTED FOR COMPARISON" in rendered
+                assert "NENHUM EPISÓDIO SELECIONADO PARA COMPARAÇÃO" in rendered
             else:
-                assert "NO BEHAVIOR EPISODE AVAILABLE" in rendered
+                assert "NENHUM EPISÓDIO DE COMPORTAMENTO DISPONÍVEL" in rendered
 
         reader = _write_artifacts(tmp_path / "broken-reader", small_neat_config)
         path = behavior_artifact_path(reader.directory, 0, 1)
@@ -225,8 +227,8 @@ def test_missing_and_corrupt_behavior_artifacts_display_clearly(
         viewer.select_episode(1)
         captured.clear()
         viewer.set_view("movement")
-        rendered = "\n".join(captured)
-        assert "NO BEHAVIOR EPISODE AVAILABLE" in rendered
+        rendered = " ".join(" ".join(captured).split())
+        assert "NENHUM EPISÓDIO DE COMPORTAMENTO DISPONÍVEL" in rendered
         assert "invalid behavior" in rendered.lower()
     finally:
         viewer.close()
@@ -257,22 +259,22 @@ def test_comparison_view_renders_metrics_missing_values_and_warnings():
         )
         captured = _capture(viewer)
         viewer.set_view("comparison")
-        rendered = "\n".join(captured)
-        assert "EPISODE COMPARISON" in rendered
+        rendered = " ".join(" ".join(captured).split())
+        assert "COMPARAÇÃO DE EPISÓDIOS" in rendered
         assert "EP1:episode-on" in rendered
         assert "EP2:episode-tw" in rendered
-        assert "Fitness" in rendered
+        assert "Desempenho" in rendered
         assert "12.500" in rendered
-        assert "Jump count" in rendered
-        assert "Idle fraction" in rendered
-        assert "Obstacle pass rate" in rendered
-        assert "WARNINGS:" in rendered
-        assert "not directly equivalent" in rendered or "differ" in rendered
-        assert "unavailable" in rendered.lower()
+        assert "Total de saltos" in rendered
+        assert "Fração parada" in rendered
+        assert "Taxa de superação" in rendered
+        assert "AVISOS DE COMPATIBILIDADE" in rendered
+        assert "Configurações diferem" in rendered or "equivalentes" in rendered
+        assert "indisponível" in rendered.lower()
 
         captured.clear()
         viewer.set_view("comparison")
-        assert "EPISODE COMPARISON" in "\n".join(captured)
+        assert "COMPARAÇÃO DE EPISÓDIOS" in "\n".join(captured)
     finally:
         viewer.close()
 
@@ -306,14 +308,14 @@ def test_viewer_selects_reader_generation_episode_and_opens_replay(
 
         captured = _capture(viewer)
         viewer._draw_side_panel()
-        rendered = "\n".join(captured)
-        assert "EPISODE REPLAY" in rendered
-        assert "STEP: 0/5" in rendered
-        assert "PAUSED" in rendered
-        assert "RECORDED POSITION SCHEMATIC" in rendered
-        assert "SCHEMATIC ONLY: NO WORLD GEOMETRY OR ACTIONS" in rendered
-        assert "SPACE PLAY/PAUSE" in rendered
-        assert "R BACK TO ANALYTICS" in rendered
+        rendered = " ".join(" ".join(captured).split())
+        assert "REPLAY DO EPISÓDIO" in rendered
+        assert "PASSO: 0/5" in rendered
+        assert "PAUSADO" in rendered
+        assert "POSIÇÃO REGISTRADA (ESQUEMA)" in rendered
+        assert "ESQUEMA APENAS: SEM GEOMETRIA DO MUNDO OU AÇÕES" in rendered
+        assert "ESPAÇO: REPRODUZIR/PAUSAR" in rendered
+        assert "R: VOLTAR À ANÁLISE" in rendered
 
         assert viewer.handle_dashboard_key(pygame.K_SPACE) is True
         assert replay.playing is True
@@ -444,34 +446,34 @@ def test_behavior_views_show_unavailable_instead_of_zero_for_empty_episode():
         viewer.set_loaded_episode(empty)
         captured = _capture(viewer)
         viewer.set_view("movement")
-        movement = "\n".join(captured)
-        assert "TOTAL H DISPLACEMENT: 0.0000" in movement
-        assert "TOTAL HORIZONTAL DISTANCE: 0.0000" in movement
-        assert "AVG H VELOCITY: -" in movement
-        assert "MOVEMENT EFFICIENCY: -" in movement
+        movement = " ".join(" ".join(captured).split())
+        assert "DESLOCAMENTO TOTAL: 0.0000" in movement
+        assert "DISTÂNCIA TOTAL: 0.0000" in movement
+        assert "VELOCIDADE MÉDIA: -" in movement
+        assert "EFICIÊNCIA DO MOVIMENTO: -" in movement
 
         captured.clear()
         viewer.set_view("jumps")
-        jumps = "\n".join(captured)
-        assert "TOTAL JUMPS: 0" in jumps
-        assert "AVG LANDED DURATION: -" in jumps
-        assert "JUMP FREQUENCY: -" in jumps
+        jumps = " ".join(" ".join(captured).split())
+        assert "TOTAL DE SALTOS: 0" in jumps
+        assert "DURAÇÃO MÉDIA COM ATERRISSAGEM: -" in jumps
+        assert "FREQUÊNCIA DE SALTOS: -" in jumps
 
         captured.clear()
         viewer.set_view("obstacles")
-        obstacles = "\n".join(captured)
-        assert "ENCOUNTERS: 0" in obstacles
-        assert "PASS RATE: -" in obstacles
-        assert "COLLISION RATE: -" in obstacles
-        assert "MIN DISTANCE: -" in obstacles
+        obstacles = " ".join(" ".join(captured).split())
+        assert "ENCONTROS COM OBSTÁCULOS: 0" in obstacles
+        assert "TAXA DE SUPERAÇÃO: -" in obstacles
+        assert "TAXA DE COLISÃO: -" in obstacles
+        assert "DISTÂNCIA MÍNIMA: -" in obstacles
 
         captured.clear()
         viewer.set_view("enemies")
-        enemies = "\n".join(captured)
-        assert "ENCOUNTERS: 0" in enemies
-        assert "CONFIRMED COLLISIONS: 0" in enemies
-        assert "CONFIRMED AVOIDANCES: UNAVAILABLE" in enemies
-        assert "MIN DISTANCE: UNAVAILABLE" in enemies
+        enemies = " ".join(" ".join(captured).split())
+        assert "ENCONTROS COM INIMIGOS: 0" in enemies
+        assert "COLISÕES CONFIRMADAS: 0" in enemies
+        assert "DESVIOS CONFIRMADOS: INDISPONÍVEL" in enemies
+        assert "DISTÂNCIA MÍNIMA: INDISPONÍVEL" in enemies
     finally:
         viewer.close()
 

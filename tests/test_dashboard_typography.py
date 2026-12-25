@@ -159,7 +159,7 @@ def test_all_eleven_views_render_with_larger_unclipped_typography(
                 assert min(scales) >= TYPE.annotation_scale
                 assert 3 in scales
                 if view == "overview":
-                    assert any("OVERVIEW" in text for text in texts)
+                    assert any("VISÃO GERAL" in text for text in texts)
                 _assert_records_fit(viewer, records)
         finally:
             renderer._text = original
@@ -198,7 +198,7 @@ def test_detected_behavior_and_event_metadata_fit_without_overlap(
             viewer.replay_active = True
             viewer._draw_side_panel()
             _assert_records_fit(viewer, records)
-            assert any("OBSTACLE PASSED" in text for text, _, _ in records)
+            assert any("OBSTÁCULO SUPERADO" in text for text, _, _ in records)
         finally:
             renderer._text = original
     finally:
@@ -220,7 +220,7 @@ def test_missing_metrics_and_behavior_messages_use_readable_type(
             viewer.select_generation(None)
             records.clear()
             viewer.set_view("movement")
-            assert any("NO BEHAVIOR EPISODE" in text for text, _, _ in records)
+            assert any("NENHUM EPISÓDIO DE COMPORTAMENTO" in text for text, _, _ in records)
             _assert_records_fit(viewer, records)
         finally:
             renderer._text = original
@@ -257,6 +257,8 @@ def test_all_views_render_without_clipping_at_larger_resolution(
 def test_grouped_information_cards_chart_axes_and_navigation_hints(
     small_neat_config,
 ):
+    from ai.visualizer.translations.pt_br import VIEW_LABELS
+
     viewer = TrainingViewer(load_config(), fps=120)
     try:
         _seed_viewer(viewer, small_neat_config)
@@ -267,74 +269,76 @@ def test_grouped_information_cards_chart_axes_and_navigation_hints(
         try:
             expected = {
                 "overview": (
-                    "CURRENT AGENT",
-                    "TRAINING",
-                    "EPISODE STATUS",
-                    "GENERATION STATISTICS",
-                    "FITNESS & PROGRESS HISTORY",
-                    "TOTAL GENERATIONS",
+                    "AGENTE ATUAL",
+                    "TREINAMENTO",
+                    "STATUS DO EPISÓDIO",
+                    "ESTATÍSTICAS DA GERAÇÃO",
+                    "HISTÓRICO DE DESEMPENHO E PROGRESSO",
+                    "TOTAL DE GERAÇÕES",
                 ),
                 "fitness": (
-                    "FITNESS SUMMARY",
-                    "TRENDS & COMPLETION",
-                    "FITNESS BY GENERATION",
+                    "RESUMO DE DESEMPENHO",
+                    "TENDÊNCIAS E CONCLUSÕES",
+                    "DESEMPENHO POR GERAÇÃO",
                 ),
                 "species": (
-                    "SPECIES SUMMARY",
-                    "SPECIES COUNT HISTORY",
-                    "LATEST SPECIES",
+                    "RESUMO DAS ESPÉCIES",
+                    "HISTÓRICO DE ESPÉCIES",
+                    "ESPÉCIES ATUAIS",
                 ),
                 "diversity": (
-                    "COMPLEXITY SUMMARY",
-                    "STRUCTURAL DIVERSITY",
-                    "COMPLEXITY HISTORY",
-                    "STAGNATION OBSERVATIONS",
+                    "RESUMO DA COMPLEXIDADE",
+                    "DIVERSIDADE ESTRUTURAL",
+                    "HISTÓRICO DE COMPLEXIDADE",
+                    "OBSERVAÇÕES DE ESTAGNAÇÃO",
                 ),
                 "experiments": (
-                    "EXPERIMENT IDENTITY",
-                    "RUN RESULTS & CONFIGURATION",
-                    "CHECKPOINT & STORAGE",
+                    "IDENTIFICAÇÃO DO EXPERIMENTO",
+                    "RESULTADOS E CONFIGURAÇÃO",
+                    "CHECKPOINT E ARMAZENAMENTO",
                 ),
                 "movement": (
-                    "MOVEMENT METRICS",
-                    "HORIZONTAL POSITION BY STEP",
-                    "HORIZONTAL VELOCITY BY STEP",
-                    "DIRECTION TIMELINE",
-                    "X:STEP Y:POSITION",
+                    "MÉTRICAS DE MOVIMENTO",
+                    "POSIÇÃO HORIZONTAL POR PASSO",
+                    "VELOCIDADE HORIZONTAL POR PASSO",
+                    "LINHA DO TEMPO DA DIREÇÃO",
+                    "X:PASSO Y:POSIÇÃO",
                 ),
                 "jumps": (
-                    "JUMP METRICS",
-                    "JUMP EVENT TIMELINE",
-                    "JUMP DURATIONS",
-                    "JUMP DISPLACEMENTS",
+                    "MÉTRICAS DE SALTO",
+                    "LINHA DO TEMPO DOS SALTOS",
+                    "DISTRIBUIÇÃO DE DURAÇÃO",
+                    "DISTRIBUIÇÃO DE DESLOCAMENTO",
                 ),
                 "obstacles": (
-                    "OBSTACLE OUTCOMES",
-                    "OBSTACLE ENCOUNTER TIMELINE",
-                    "ENCOUNTER DISTANCE DISTRIBUTION",
+                    "RESULTADOS DOS OBSTÁCULOS",
+                    "LINHA DO TEMPO DOS ENCONTROS",
+                    "DISTRIBUIÇÃO DE DISTÂNCIAS",
                 ),
                 "enemies": (
-                    "ENEMY INTERACTIONS",
-                    "ENEMY ENCOUNTER TIMELINE",
-                    "ENEMY ENCOUNTER DISTANCE DISTRIBUTION",
+                    "MÉTRICAS DE INIMIGOS",
+                    "LINHA DO TEMPO DOS ENCONTROS",
+                    "DISTRIBUIÇÃO DE DISTÂNCIAS",
                 ),
-                "behavior": ("BEHAVIOR PATTERNS", "DETECTED PATTERNS:"),
-                "comparison": ("EPISODE COMPARISON", "Fitness"),
+                "behavior": ("PADRÕES DE COMPORTAMENTO", "PADRÕES DETECTADOS:"),
+                "comparison": ("COMPARAÇÃO DE EPISÓDIOS", "Desempenho"),
             }
             for view in DASHBOARD_VIEWS:
                 records.clear()
                 viewer.set_view(view)
-                rendered = "\n".join(text for text, _, _ in records)
+                rendered = " ".join(
+                    " ".join(text for text, _, _ in records).split()
+                )
                 for marker in expected[view]:
                     assert marker in rendered, (view, marker, rendered)
-                assert "TAB/ARROWS: PAGE" in rendered
-                assert "PGUP/PGDN: ALL" in rendered
+                assert "TAB/SETAS: PÁGINA" in rendered
+                assert "PGUP/PGDN: TODAS" in rendered
                 assert "ENTER: REPLAY" in rendered
-                assert "A: COMPARE" in rendered
+                assert "A: COMPARAR" in rendered
                 total_views = len(VIEWS) if view in VIEWS else len(DASHBOARD_VIEWS)
                 assert (
-                    f"VIEW {DASHBOARD_VIEWS.index(view) + 1}/{total_views}: "
-                    f"{view.upper()}"
+                    f"TELA {DASHBOARD_VIEWS.index(view) + 1}/{total_views}: "
+                    f"{VIEW_LABELS[view]}"
                 ) in rendered
                 _assert_records_fit(viewer, records)
         finally:
@@ -350,17 +354,19 @@ def test_replay_panel_navigation_and_controls_remain_visible():
         records, renderer, original = _record_renderer_text(viewer)
         try:
             viewer._draw_side_panel()
-            rendered = "\n".join(text for text, _, _ in records)
+            rendered = " ".join(
+                " ".join(text for text, _, _ in records).split()
+            )
             for marker in (
-                "EPISODE REPLAY",
-                "STEP: 0/5",
-                "PAUSED | SPEED: 1X",
-                "EVENT TIMELINE",
-                "RECORDED POSITION SCHEMATIC",
-                "SPACE PLAY/PAUSE | LEFT/RIGHT STEP",
-                "UP/DOWN/TAB EVENT | HOME RESTART",
-                "+/- SPEED | R BACK TO ANALYTICS",
-                "REPLAY | R: BACK | SPACE: PLAY/PAUSE",
+                "REPLAY DO EPISÓDIO",
+                "PASSO: 0/5",
+                "PAUSADO | VELOCIDADE: 1X",
+                "LINHA DO TEMPO DOS EVENTOS",
+                "POSIÇÃO REGISTRADA (ESQUEMA)",
+                "ESPAÇO: REPRODUZIR/PAUSAR | ESQ/DIR: PASSO",
+                "CIMA/BAIXO/TAB: EVENTO | HOME: REINICIAR",
+                "+/-: VELOCIDADE | R: VOLTAR À ANÁLISE",
+                "REPLAY | R: VOLTAR | ESPAÇO: REPRODUZIR/PAUSAR",
             ):
                 assert marker in rendered, marker
             _assert_records_fit(viewer, records)
@@ -368,7 +374,6 @@ def test_replay_panel_navigation_and_controls_remain_visible():
             renderer._text = original
     finally:
         viewer.close()
-
 
 def test_training_reporter_observer_receives_total_generation_count(
     small_neat_config, tmp_path

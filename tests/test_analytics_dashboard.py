@@ -110,45 +110,45 @@ def test_dashboard_switches_views_and_renders_collected_analytics(
 
         viewer._draw_side_panel()
         overview = "\n".join(captured)
-        assert "GENERATION: 1" in overview
-        assert "POPULATION: 4" in overview
-        assert "COMPLETION" in overview
-        assert "VIEW 1/5: OVERVIEW" in overview
+        assert "GERAÇÃO: 1" in overview
+        assert "POPULAÇÃO: 4" in overview
+        assert "CONCLUSÕES" in overview
+        assert "TELA 1/5: VISÃO GERAL" in overview
 
         captured.clear()
         assert viewer.next_view() == "fitness"
         fitness = "\n".join(captured)
-        assert "STD DEV:" in fitness
-        assert "IMPROVEMENT:" in fitness
-        assert "VIEW 2/5: FITNESS" in fitness
+        assert "DESVIO PADRÃO:" in fitness
+        assert "EVOLUÇÃO:" in fitness
+        assert "TELA 2/5: DESEMPENHO" in fitness
 
         captured.clear()
         assert viewer.next_view() == "species"
         species = "\n".join(captured)
-        assert "SPECIES COUNT: 2" in species
-        assert "LARGEST:" in species
-        assert "APPEARING/DISAPPEARED:" in species
-        assert "LATEST SPECIES" in species
-        assert "VIEW 3/5: SPECIES" in species
+        assert "QUANTIDADE DE ESPÉCIES: 2" in species
+        assert "MAIOR ESPÉCIE:" in species
+        assert "SURGIRAM/DESAPARECERAM:" in species
+        assert "ESPÉCIES ATUAIS" in species
+        assert "TELA 3/5: ESPÉCIES" in species
 
         captured.clear()
         assert viewer.next_view() == "diversity"
         diversity = "\n".join(captured)
-        assert "AVG NODES:" in diversity
-        assert "AVG CONNECTIONS:" in diversity
-        assert "DISTINCT STRUCTURES:" in diversity
-        assert "STAGNATION OBSERVATIONS" in diversity
-        assert "VIEW 4/5: DIVERSITY" in diversity
+        assert "MÉDIA DE NÓS:" in diversity
+        assert "MÉDIA DE CONEXÕES:" in diversity
+        assert "ESTRUTURAS DISTINTAS:" in diversity
+        assert "OBSERVAÇÕES DE ESTAGNAÇÃO" in diversity
+        assert "TELA 4/5: DIVERSIDADE" in diversity
 
         captured.clear()
         assert viewer.next_view() == "experiments"
         experiments = "\n".join(captured)
         assert "ID: baseline-2" in experiments
-        assert "STATUS: RUNNING" in experiments
+        assert "STATUS: EM EXECUÇÃO" in experiments
         assert "NEAT" not in experiments
-        assert "CONFIG: abcdef1234567890" in experiments
+        assert "CONFIGURAÇÃO: abcdef1234567890" in experiments
         assert "CHECKPOINT: neat-checkpoint-2" in experiments
-        assert "VIEW 5/5: EXPERIMENTS" in experiments
+        assert "TELA 5/5: EXPERIMENTOS" in experiments
 
         assert viewer.next_view() == "overview"
         assert viewer.previous_view() == "experiments"
@@ -170,22 +170,22 @@ def test_dashboard_handles_missing_history_analytics_and_experiment():
             viewer.set_view(view)
             rendered = "\n".join(captured)
             if view == "overview":
-                assert "GENERATION: -" in rendered
+                assert "GERAÇÃO: -" in rendered
             elif view == "fitness":
-                assert "BEST: -" in rendered
+                assert "MELHOR: -" in rendered
             elif view == "species":
-                assert "NO SPECIES ANALYTICS YET" in rendered
+                assert "AINDA SEM ANÁLISE DE ESPÉCIES" in rendered
             elif view == "diversity":
-                assert "AVG NODES: -" in rendered
-                assert "NO ANALYTICS WARNINGS" in rendered
+                assert "MÉDIA DE NÓS: -" in rendered
+                assert "SEM OBSERVAÇÕES DE ESTAGNAÇÃO" in rendered
             else:
-                assert "NO EXPERIMENT METADATA" in rendered
+                assert "SEM METADADOS DE EXPERIMENTO" in rendered
         viewer.load_history([_stats(0)])
         viewer.set_experiment({"id": "legacy", "name": "legacy", "status": "COMPLETED"})
         captured.clear()
         viewer.set_view("experiments")
         assert "ID: legacy" in "\n".join(captured)
-        assert "CONFIG: -" in "\n".join(captured)
+        assert "CONFIGURAÇÃO: -" in "\n".join(captured)
     finally:
         viewer.close()
 
